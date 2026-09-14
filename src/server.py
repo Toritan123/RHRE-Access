@@ -135,6 +135,21 @@ def autosave_clear():
     autosave["saved_version"] = state_version[0]
 
 
+def save_before_exit():
+    """終了する前に、編集中のものを必ず控えておく(電源断以外は、これで何も失われない)"""
+    try:
+        if remix is not None and remix.entities:
+            got = lock.acquire(timeout=5)
+            try:
+                autosave_write()
+                print("終了する前に自動保存しました。")
+            finally:
+                if got:
+                    lock.release()
+    except Exception as e:
+        print("終了前の自動保存に失敗しました: %s" % e)
+
+
 def autosave_loop():
     while True:
         time.sleep(AUTOSAVE_INTERVAL)
@@ -151,10 +166,20 @@ last_ping = [0.0]
 
 
 def watchdog():
+    last_tick = time.time()
     while True:
         time.sleep(10)
-        if last_ping[0] and time.time() - last_ping[0] > PING_TIMEOUT:
+        now = time.time()
+        # Macが眠っていた間は数えない。眠っている間は画面から連絡が来ないので、
+        # そのまま数えると、目を覚ました直後に「閉じられた」と勘違いして終わってしまう。
+        # (2026年9月、これで編集中のリミックスが失われた)
+        if now - last_tick > 60:
+            print("Macが眠っていたようです。画面からの連絡を待ち直します。")
+            last_ping[0] = now
+        last_tick = now
+        if last_ping[0] and now - last_ping[0] > PING_TIMEOUT:
             print("画面が閉じられたので終了します。")
+            save_before_exit()
             clear_state()
             os._exit(0)
 
@@ -2523,6 +2548,7 @@ def main():
         atexit.register(clear_state)
 
         def _bye(signum, frame):
+            save_before_exit()
             clear_state()
             os._exit(0)
 
