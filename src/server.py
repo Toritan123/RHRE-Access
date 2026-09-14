@@ -76,6 +76,76 @@ def clear_state():
             os.remove(f)
         except OSError:
             pass
+# ---------------------------------------------------------------- 自動保存
+# 電源が急に切れても作業が消えないように、編集があったときだけ控えを取る。
+# 次の起動で「前回の続きがあります」と知らせて、そこから戻せるようにする。
+AUTOSAVE_DIR = os.path.join(SUPPORT_DIR, "autosave")
+_AS_TAG = "" if APP_MODE else "-dev"
+AUTOSAVE_FILE = os.path.join(AUTOSAVE_DIR, "autosave%s.rhre3" % _AS_TAG)
+AUTOSAVE_PREV = os.path.join(AUTOSAVE_DIR, "autosave%s-1つ前.rhre3" % _AS_TAG)
+AUTOSAVE_META = os.path.join(AUTOSAVE_DIR, "autosave%s.json" % _AS_TAG)
+AUTOSAVE_INTERVAL = 20.0
+# found = 起動時に見つけた前回の続き、saved_version = 最後に控えを取ったときの版
+autosave = {"found": None, "saved_version": -1, "time": 0.0}
+
+
+def autosave_found():
+    """前回の続きが残っていれば、その内容を返す(無ければ None)"""
+    try:
+        with open(AUTOSAVE_META, encoding="utf-8") as f:
+            meta = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not meta.get("entities") or not os.path.exists(AUTOSAVE_FILE):
+        return None
+    meta["when"] = time.strftime("%m月%d日 %H時%M分", time.localtime(meta.get("time", 0)))
+    return meta
+
+
+def autosave_write():
+    """いま編集中のリミックスの控えを取る(呼ぶ側が lock を持っていること)"""
+    os.makedirs(AUTOSAVE_DIR, exist_ok=True)
+    tmp = AUTOSAVE_FILE + ".tmp"
+    keep = getattr(remix, "file_path", None)
+    remix.save(tmp)
+    remix.file_path = keep      # 控えを取っただけなので、開いているファイル名は変えない
+    if os.path.exists(AUTOSAVE_FILE):
+        try:
+            os.replace(AUTOSAVE_FILE, AUTOSAVE_PREV)    # 1つ前の控えも残しておく
+        except OSError:
+            pass
+    os.replace(tmp, AUTOSAVE_FILE)
+    autosave["saved_version"] = state_version[0]
+    autosave["time"] = time.time()
+    with open(AUTOSAVE_META, "w", encoding="utf-8") as f:
+        json.dump({"time": autosave["time"],
+                   "entities": len(remix.entities),
+                   "path": keep or "",
+                   "name": (os.path.splitext(os.path.basename(keep))[0] if keep else ""),
+                   "music": remix.music_name or ""}, f, ensure_ascii=False)
+
+
+def autosave_clear():
+    for f in (AUTOSAVE_FILE, AUTOSAVE_PREV, AUTOSAVE_META):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    autosave["found"] = None
+    autosave["saved_version"] = state_version[0]
+
+
+def autosave_loop():
+    while True:
+        time.sleep(AUTOSAVE_INTERVAL)
+        try:
+            with lock:
+                if remix is not None and remix.entities and state_version[0] != autosave["saved_version"]:
+                    autosave_write()
+        except Exception as e:
+            print("自動保存に失敗しました: %s" % e)
+
+
 PING_TIMEOUT = 90.0        # この秒数だけ画面から連絡が来なければ終了
 last_ping = [0.0]
 
@@ -800,6 +870,14 @@ button { font-size: 1em; }
 <div id="srmsg" role="status" aria-live="assertive"></div>
 <p id="startupNotice" role="status"></p>
 
+<section id="recoverSec" aria-labelledby="h-recover" hidden>
+<h2 id="h-recover">前回の続き</h2>
+<p id="recoverInfo"></p>
+<p><button onclick="restoreAutosave()">前回の続きを復元する</button>
+<button onclick="discardAutosave()">使わない(消す)</button></p>
+<p>RemixVoiceは編集のたびに、20秒ごとに控えを取っています。復元すると、いま開いている内容は置き換わります。</p>
+</section>
+
 <div id="editor" tabindex="0" role="application"
      aria-label="リミックス編集エリア。上下矢印でパターン選択、左右でカーソル移動、エンターで配置、スペースで再生、Hでヘルプ。">
   <p id="editorState" aria-hidden="true">読み込み中...</p>
@@ -960,6 +1038,7 @@ button { font-size: 1em; }
 <button onclick="saveRemix()">保存(.rhre3をダウンロード)</button>
 <button onclick="exportAudio()">音声書き出し(WAVをダウンロード)</button>
 </p>
+<p id="autosaveInfo">自動保存: まだです</p>
 
 <h3 id="h-video">YouTube用の動画</h3>
 <p><label for="videoTitle">動画のタイトル(空ならファイル名を使います)</label>
@@ -1049,6 +1128,7 @@ async function loadGames() {
   document.getElementById('sfxLang').value = d.sfx_lang || 'ja';
   // ファイルをダブルクリックして開いたときは、その名前を保存欄に入れておく
   if (d.opened_name && !$('fileName').value) $('fileName').value = d.opened_name;
+  showAutosaveFound(d.autosave);
   await reloadObjects();
   await refreshRemix();
   apiJson('/api/cache_info').then(d => { $('cacheInfo').textContent = d.text; }).catch(() => {});
@@ -1086,6 +1166,11 @@ async function refreshRemix() {
     document.getElementById('swingDiv').value = (d.swing_div === 0.5) ? '0.5' : '1.0';
   }
   entities = d.entities;
+  if (d.autosave_ago !== undefined && $('autosaveInfo')) {
+    $('autosaveInfo').textContent = (d.autosave_ago < 0) ? '自動保存: まだです'
+      : ('自動保存: ' + (d.autosave_ago < 60 ? Math.round(d.autosave_ago) + '秒前'
+                                             : Math.round(d.autosave_ago / 60) + '分前'));
+  }
   $('musicInfo').textContent = '音楽: ' + d.music;
   const mkVolList = (elId, arr, delApi, label) => {
     const el = document.getElementById(elId);
@@ -1658,6 +1743,29 @@ async function openRemix() {
   ann((await r.json()).message); await refreshRemix();
 }
 
+function showAutosaveFound(a) {
+  if (!a) return;
+  const t = '前回の続きが残っています。' + a.when + '、エンティティ' + a.entities + '個'
+          + (a.name ? '、ファイル名' + a.name : '') + '。復元しますか。'
+          + 'このページの上のほうにある「前回の続きを復元する」ボタンで戻せます。';
+  $('recoverInfo').textContent = t;
+  $('recoverSec').hidden = false;
+  setTimeout(() => ann(t), 1200);
+}
+
+async function restoreAutosave() {
+  if (!confirm('前回の続きを復元します。いま開いている内容は置き換わります。よろしいですか?')) return;
+  ann((await apiJson('/api/autosave_restore')).message);
+  $('recoverSec').hidden = true;
+  await refreshRemix();
+}
+
+async function discardAutosave() {
+  if (!confirm('前回の続きの控えを消します。よろしいですか?')) return;
+  ann((await apiJson('/api/autosave_discard')).message);
+  $('recoverSec').hidden = true;
+}
+
 async function newRemix() {
   if (!confirm('リミックスを全部消去します。よろしいですか?')) return;
   ann((await apiJson('/api/new')).message); await refreshRemix();
@@ -1747,7 +1855,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
 
         elif path == "/api/games":
-            self._json({"opened_name": (os.path.splitext(os.path.basename(remix.file_path))[0]
+            self._json({"autosave": autosave["found"],
+                        "opened_name": (os.path.splitext(os.path.basename(remix.file_path))[0]
                                         if getattr(remix, "file_path", None) else ""),
                         "name_lang": settings.get("name_lang", "ja"),
                         "order_mode": settings.get("order_mode", "name"),
@@ -1826,6 +1935,7 @@ class Handler(BaseHTTPRequestHandler):
                 "swing_ratio": remix.tempo.changes[0].swing_ratio if remix.tempo.changes else 50,
                 "swing_div": remix.tempo.changes[0].swing_division if remix.tempo.changes else 1.0,
                 "version": state_version[0],
+                "autosave_ago": (time.time() - autosave["time"]) if autosave["time"] else -1,
             })
 
         elif path == "/api/resize":
@@ -2128,6 +2238,28 @@ class Handler(BaseHTTPRequestHandler):
                        {"Content-Disposition": "attachment; filename=\"remix.rhre3\"; filename*=UTF-8''"
                                               + urllib.parse.quote(fn)})
 
+        elif path == "/api/autosave_restore":
+            found = autosave["found"]
+            if not found or not os.path.exists(AUTOSAVE_FILE):
+                self._json({"message": "前回の続きは見つかりませんでした"})
+                return
+            missing = remix.load(AUTOSAVE_FILE)
+            # 控えのファイル名が「開いているファイル」になってしまわないよう、元の名前に戻す
+            remix.file_path = found.get("path") or None
+            undo_stack.clear()
+            redo_stack.clear()
+            bump_version()
+            autosave["found"] = None
+            autosave["saved_version"] = state_version[0]
+            m = f"前回の続きを復元しました。エンティティ{len(remix.entities)}個"
+            if missing:
+                m += f"。{len(missing)}個は見つからずスキップ"
+            self._json({"message": m})
+
+        elif path == "/api/autosave_discard":
+            autosave_clear()
+            self._json({"message": "前回の続きを消しました"})
+
         elif path == "/api/volume_norm":
             on = q.get("on", "1") == "1"
             audio.normalize = on
@@ -2365,6 +2497,12 @@ def main():
                   f"({len(remix.entities)}エンティティ)")
         except Exception as e:
             print(f"このファイルは開けませんでした: {opening} ({e})")
+    autosave["found"] = autosave_found()
+    autosave["saved_version"] = state_version[0]
+    if autosave["found"]:
+        print(f'前回の続きが残っています({autosave["found"]["when"]}、'
+              f'エンティティ{autosave["found"]["entities"]}個)。画面から復元できます。')
+    threading.Thread(target=autosave_loop, daemon=True).start()
     print(f"読み込み完了。{n}ゲーム。")
     server = None
     port = PORT
