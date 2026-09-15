@@ -344,6 +344,48 @@ def _next_uid():
     return _uid_counter[0]
 
 
+# RHRE本家・RHREfreshが読める音楽の形式。これ以外(m4a、flac、opusなど)を
+# そのまま .rhre3 に入れると、RHRE側は「リミックスファイルが壊れています」と言って開けない。
+# RemixVoice自身はffmpegで何でも読めるので、保存するときだけ変換する。
+RHRE_MUSIC_EXTS = (".mp3", ".ogg", ".wav")
+
+
+def music_for_rhre(data, name):
+    """RHREでも開ける音楽に直して (バイト列, ファイル名) を返す。直せないときはそのまま返す。"""
+    if not data:
+        return data, name
+    base, ext = os.path.splitext(name or "music")
+    if ext.lower() in RHRE_MUSIC_EXTS:
+        return data, name
+    if not HAS_FFMPEG:
+        return data, name
+    src = tempfile.mktemp(suffix=ext or ".bin")
+    with open(src, "wb") as f:
+        f.write(data)
+    try:
+        for out_ext, codec in ((".mp3", ["-c:a", "libmp3lame", "-q:a", "2"]),
+                               (".wav", ["-c:a", "pcm_s16le"])):
+            dst = tempfile.mktemp(suffix=out_ext)
+            try:
+                subprocess.run([FFMPEG, "-v", "error", "-y", "-i", src, "-vn"] + codec + [dst],
+                               check=True)
+                with open(dst, "rb") as f:
+                    return f.read(), base + out_ext
+            except Exception:
+                continue
+            finally:
+                try:
+                    os.unlink(dst)
+                except OSError:
+                    pass
+    finally:
+        try:
+            os.unlink(src)
+        except OSError:
+            pass
+    return data, name
+
+
 @dataclass
 class RemixEntity:
     datamodel: str
@@ -398,6 +440,14 @@ class Remix:
 
     # ---------- 保存/読み込み (.rhre3互換)
     def save(self, path):
+        # RHREでも開けるように、必要なら音楽の形式を直す(結果は覚えておいて何度も変換しない)
+        music_bytes, music_name = self.music_bytes, self.music_name
+        if music_bytes is not None:
+            key = (len(music_bytes), music_name)
+            if getattr(self, "_rhre_music_key", None) != key:
+                self._rhre_music_key = key
+                self._rhre_music = music_for_rhre(music_bytes, music_name)
+            music_bytes, music_name = self._rhre_music
         tree = {
             "version": "v3.20.6",
             "databaseVersion": self.db.version,
@@ -407,8 +457,8 @@ class Remix:
             "isAutosave": False,
             "midiInstruments": 0,
             "musicData": {"present": self.music_bytes is not None,
-                          **({"filename": self.music_name,
-                              "extension": os.path.splitext(self.music_name)[1].lstrip(".")}
+                          **({"filename": music_name,
+                              "extension": os.path.splitext(music_name)[1].lstrip(".")}
                              if self.music_bytes is not None else {})},
             "textures": [],
             "entities": [
@@ -437,8 +487,8 @@ class Remix:
         }
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("remix.json", json.dumps(tree, ensure_ascii=False))
-            if self.music_bytes is not None:
-                z.writestr("music.bin", self.music_bytes)
+            if music_bytes is not None:
+                z.writestr("music.bin", music_bytes)
         self.file_path = path
         self.dirty = False
 

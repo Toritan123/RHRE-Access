@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
-from remixvoice import (HAS_FFMPEG, SfxDatabase, Remix, AudioEngine, TempoChange,
+from remixvoice import (HAS_FFMPEG, RHRE_MUSIC_EXTS, SfxDatabase, Remix, AudioEngine, TempoChange,
                         default_duration, normalize, detect_leading_silence, detect_bpm,
                         SAMPLE_RATE, SERIES_JA)
 
@@ -2456,6 +2456,10 @@ class Handler(BaseHTTPRequestHandler):
                             msg += f"推定テンポは{bpm:g}です。下のボタンで適用できます。"
                         else:
                             msg += "テンポは検出できませんでした。"
+                        # RHREはmp3・ogg・wavしか読めない。そのまま入れると相手側で開けないので知らせる
+                        if os.path.splitext(remix.music_name or "")[1].lower() not in RHRE_MUSIC_EXTS:
+                            msg += ("この形式はRHREやRHREfreshでは開けないので、"
+                                    "保存するときにmp3へ変換して入れます。")
                         self._json({"message": msg})
 
                 elif path == "/api/open":
