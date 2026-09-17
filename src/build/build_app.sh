@@ -13,6 +13,7 @@ APP="$WORK/RemixVoice.app"
 mkdir -p "$APP/Contents/Resources/app"
 cp "$SRC/server.py" "$SRC/remixvoice.py" "$SRC/game_names_ja.json" "$SRC/game_order.json" \
    "$SRC/RemixVoiceの使い方.txt" "$APP/Contents/Resources/app/"
+cp -R "$SRC/web" "$APP/Contents/Resources/app/web"
 cp "$HERE/launcher.sh" "$APP/Contents/Resources/launcher.sh"
 chmod +x "$APP/Contents/Resources/launcher.sh"
 cp "$HERE/RemixVoice.icns" "$APP/Contents/Resources/droplet.icns"

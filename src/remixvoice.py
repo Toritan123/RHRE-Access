@@ -396,6 +396,8 @@ class RemixEntity:
     semitone: int = 0
     volume: int = 100
     stop_at_end: bool = False  # 終わりで音を止める(RHREのstopAtEnd)
+    # RemixVoiceが使わない項目(字幕の文字、画像、プレイアロングの設定など)。保存時にそのまま書き戻す
+    extra: dict = field(default_factory=dict)
     # ランダムキューの抽選を配置ごとに固定するためのシード(保存はしない)
     uid: int = field(default_factory=_next_uid)
 
@@ -415,6 +417,11 @@ class Remix:
         self.music_name = None
         self.file_path = None
         self.dirty = False
+        # 拍子 [{beat, divisions, beatUnit, measure}]。RHREと同じ形で持つ
+        self.time_signatures = []
+        # RemixVoiceが使わないファイル全体の項目と、zipの中のその他のファイル(画像など)。そのまま書き戻す
+        self.extra_tree = {}
+        self.extra_files = {}
 
     # ---------- 追加/削除
     def add(self, obj, beat, track=0, width=None):
@@ -460,9 +467,10 @@ class Remix:
                           **({"filename": music_name,
                               "extension": os.path.splitext(music_name)[1].lstrip(".")}
                              if self.music_bytes is not None else {})},
-            "textures": [],
+            "textures": self.extra_tree.get("textures", []),
             "entities": [
-                {"type": "model", "beat": e.beat, "track": e.track,
+                {**getattr(e, "extra", {}),
+                 "type": "model", "beat": e.beat, "track": e.track,
                  "width": e.width, "height": e.height, "datamodel": e.datamodel,
                  **({"semitone": e.semitone} if e.semitone else {}),
                  **({"volume": e.volume} if e.volume != 100 else {}),
@@ -483,19 +491,31 @@ class Remix:
             "remixVoiceSfxVolumes": self.sfx_volumes,
             "remixVoiceMusicStart": self.music_start_sec,
             "remixVoiceMusicTrim": self.music_trim_sec,
-            "timeSignatures": [],
+            "timeSignatures": self.time_signatures,
         }
+        for k, v in self.extra_tree.items():
+            tree.setdefault(k, v)
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("remix.json", json.dumps(tree, ensure_ascii=False))
             if music_bytes is not None:
                 z.writestr("music.bin", music_bytes)
+            for name, data in self.extra_files.items():
+                z.writestr(name, data)
         self.file_path = path
         self.dirty = False
+
+    KNOWN_TREE_KEYS = {"version", "databaseVersion", "playbackStart", "musicStartSec", "trackCount",
+                       "isAutosave", "midiInstruments", "musicData", "entities", "trackers",
+                       "timeSignatures", "remixVoiceSfxVolumes", "remixVoiceMusicStart", "remixVoiceMusicTrim"}
+    KNOWN_ENTITY_KEYS = {"type", "beat", "track", "width", "height", "datamodel", "semitone", "volume", "stopAtEnd"}
 
     def load(self, path):
         with zipfile.ZipFile(path) as z:
             tree = json.loads(z.read("remix.json").decode("utf-8"))
             self.music_bytes = z.read("music.bin") if "music.bin" in z.namelist() else None
+            self.extra_files = {n: z.read(n) for n in z.namelist() if n not in ("remix.json", "music.bin")}
+        self.extra_tree = {k: v for k, v in tree.items() if k not in self.KNOWN_TREE_KEYS}
+        self.time_signatures = list(tree.get("timeSignatures", []) or [])
         self.playback_start = tree.get("playbackStart", 0.0)
         self.music_start_sec = tree.get("musicStartSec", 0.0)
         self.music_trim_sec = 0.0
@@ -514,13 +534,16 @@ class Remix:
             dm = node.get("datamodel", "")
             obj = self.db.resolve(dm)
             if obj is None:
+                # 見つからない音(RHREにしかない特殊エンティティ、持っていないカスタム音など)も
+                # 消さずに残す。鳴らないだけで、保存すれば元どおり書き戻される
                 missing.append(dm)
-                continue
             self.entities.append(RemixEntity(
-                obj["_fullId"], node.get("beat", 0.0), node.get("track", 0),
-                node.get("width", default_duration(obj)), node.get("height", 1),
+                obj["_fullId"] if obj else dm, node.get("beat", 0.0), node.get("track", 0),
+                node.get("width", default_duration(obj) if obj else 1.0), node.get("height", 1),
                 node.get("semitone", 0), node.get("volume", 100),
-                bool(node.get("stopAtEnd", False))))
+                bool(node.get("stopAtEnd", False)),
+                extra={k: v for k, v in node.items() if k not in self.KNOWN_ENTITY_KEYS}))
+        self.entities.sort(key=lambda x: (x.beat, x.track))
         self.tempo.changes = []
         for t in tree.get("trackers", {}).get("tempos", {}).get("trackers", []):
             self.tempo.changes.append(TempoChange(
@@ -801,6 +824,8 @@ class AudioEngine:
         import random
         obj = self.db.resolve(e.datamodel)
         out = []
+        if obj is None:
+            return out   # 鳴らせないエンティティ(特殊エンティティなど)は無音
         self._cur_uid = getattr(e, "uid", 0)
         self.expand_obj(obj, e.beat, e.width, e.volume / 100.0, 0, out,
                         rng=random.Random(getattr(e, "uid", 0)),
