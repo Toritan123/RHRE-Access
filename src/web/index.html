@@ -14,10 +14,12 @@ button { font-size: 1em; }
 .row { margin: 0.4em 0; }
 #srmsg { position: absolute; left: -9999px; }
 </style>
+<link rel="stylesheet" href="/web/visual.css">
 </head>
 <body>
 <h1>RemixVoice</h1>
-<p>リズム天国のリミックスを、キーボードと読み上げだけで作るエディタです。
+<p>リズム天国のリミックスを作るエディタです。RHREと同じファイル(.rhre3、RHREfreshの.rhref)が使えます。
+目の見えない人はキーボードと読み上げだけで、見える人はタイムラインをマウスで操作して作れます。
 編集エリアにフォーカスして矢印キーで操作します。Hキーでキー一覧を読み上げます。</p>
 <div id="srmsg" role="status" aria-live="assertive"></div>
 <p id="startupNotice" role="status"></p>
@@ -54,6 +56,7 @@ button { font-size: 1em; }
 <li><a href="#h-music">音楽ファイル</a></li>
 <li><a href="#h-volume">効果音全体の音量</a></li>
 <li><a href="#h-play">再生プレイヤー</a></li>
+<li><a href="#h-multi">複数選択とカスタムパターン</a></li>
 <li><a href="#h-file">保存と書き出し</a></li>
 <li><a href="#h-pref">アプリの設定</a></li>
 </ol>
@@ -122,6 +125,17 @@ button { font-size: 1em; }
 <button type="button" onclick="clearSwing()">この拍からスイングをなしにする</button></p>
 <p>途中でストレートに戻すには、戻したい拍を入れて「スイングをなしにする」を押してください。</p>
 
+<h3 id="h-timesig">拍子</h3>
+<p>拍子を決めると、メトロノームが小節の頭で高い音を鳴らし、見える画面に小節の線が出ます。
+RHREと同じ形で保存されます。拍子を決めないときは、1拍ごとに同じ音が鳴ります。</p>
+<p><label>拍 <input type="number" id="tsBeat" value="0" step="1" min="0" style="width:5em" aria-label="拍子を始める拍"></label>
+<label>1小節の拍の数 <input type="number" id="tsDiv" value="4" min="1" max="64" style="width:4em" aria-label="1小節の拍の数、例えば3拍子なら3"></label>
+<label>音符 <select id="tsUnit" aria-label="1拍の音符">
+<option value="4" selected>4分音符(4)</option><option value="8">8分音符(8)</option><option value="2">2分音符(2)</option><option value="16">16分音符(16)</option></select></label>
+<button type="button" onclick="setTimeSig()">この拍子にする</button>
+<button type="button" onclick="deleteTimeSig()">この拍の拍子を消す</button></p>
+<ol id="timesigs" aria-label="拍子の一覧"></ol>
+
 <h3 id="h-tempolist">テンポとスイングの一覧</h3>
 <ol id="tempos" aria-label="テンポ変更一覧"></ol>
 </section>
@@ -178,8 +192,33 @@ button { font-size: 1em; }
 <section aria-labelledby="h-play">
 <h2 id="h-play">再生プレイヤー</h2>
 <p>編集エリアでスペースキーを押すとカーソル位置から再生します。ここでは巻き戻しや一時停止ができます。</p>
+<p><label><input type="checkbox" id="metronomeBox" onchange="setMetronome(this.checked)">
+メトロノーム(再生中に拍ごとに鳴らします。書き出しには入りません。編集エリアのMキーでも切り替え)</label></p>
 <audio id="player" controls aria-label="リミックスプレイヤー"></audio>
 <audio id="previewPlayer" aria-hidden="true"></audio>
+</section>
+
+<section aria-labelledby="h-multi">
+<h2 id="h-multi">複数選択とカスタムパターン</h2>
+<p>編集エリアで、カーソルをエンティティに合わせてKキーを押すと、複数選択に加わります(もう一度押すと外れます)。
+コマンドとAで全部を選択、エスケープで解除します。複数選択しているときは、カンマとピリオドでまとめて動かし、デリートでまとめて消せます。</p>
+<p>コマンドとCでコピー、コマンドとXで切り取り、コマンドとVでカーソル位置に貼り付けます。
+RHREやRHREfreshでコピーしたものも貼り付けられ、RemixVoiceでコピーしたものをRHREfreshに貼り付けることもできます。</p>
+<p>選んだものに名前を付けて保存すると、カスタムパターンになります。ゲーム一覧の最後にある「保存したパターン」から、
+ほかのパターンと同じように選んで試聴し、エンターで置けます。RHREfreshやRHREで保存したパターンもここに出ます。</p>
+<p><label for="patternName">パターンの名前</label>
+<input type="text" id="patternName" aria-label="パターンの名前。入力してエンターで、選んでいるものを保存" placeholder="例: いつものイントロ"
+ onkeydown="if (event.key === 'Enter') { event.preventDefault(); savePatternFromForm(); }">
+<button type="button" onclick="savePatternFromForm()">選んでいるものをパターンとして保存</button></p>
+<h3 id="h-subtitle">字幕</h3>
+<p>ゲーム一覧の「画面の演出(字幕・画面揺れ)」から字幕を置けます(RHREと同じ字幕です)。
+字幕を選んでいるときに編集エリアでWキーを押すと、ここに移ります。文字を入力してエンターで決まります。</p>
+<p><label for="subtitleText">字幕の文字</label>
+<input type="text" id="subtitleText" class="wide" aria-label="選んでいる字幕の文字。入力してエンターで決定"
+ onkeydown="if (event.key === 'Enter') { event.preventDefault(); setSubtitleText(); }">
+<button type="button" onclick="setSubtitleText()">選んでいる字幕の文字にする</button></p>
+<p>タップでテンポを測る: 編集エリアで曲に合わせてTキーを何度か叩くと、4回目から推定テンポを読み上げます。
+シフトとTで、そのテンポをカーソル位置に設定します。</p>
 </section>
 
 <section aria-labelledby="h-file">
@@ -188,7 +227,10 @@ button { font-size: 1em; }
 <input type="text" id="fileName" class="wide" aria-label="ファイル名、保存と書き出しに使う名前" placeholder="例: マイリミックス"></p>
 <p>
 <button onclick="saveRemix()">保存(.rhre3をダウンロード)</button>
-<button onclick="exportAudio()">音声書き出し(WAVをダウンロード)</button>
+<label for="exportFormat">音声の形式</label>
+<select id="exportFormat" aria-label="音声書き出しの形式">
+<option value="wav" selected>WAV(劣化なし)</option><option value="mp3">MP3(小さい)</option><option value="ogg">OGG</option></select>
+<button onclick="exportAudio()">音声書き出し(ダウンロード)</button>
 </p>
 <p id="autosaveInfo">自動保存: まだです</p>
 
@@ -349,6 +391,22 @@ async function refreshRemix() {
   };
   mkVolList('sfxVolList', d.sfx_volumes, '/api/sfxvolume_delete', '効果音');
   mkVolList('musicVolList', d.music_volumes, '/api/volume_delete', '音楽');
+  const tl = $('timesigs');
+  if (tl) {
+    tl.innerHTML = '';
+    (d.time_signatures || []).forEach(t => {
+      const li = document.createElement('li');
+      li.textContent = `拍${t.beat}から ${t.divisions}/${t.beatUnit}拍子(${t.measure}小節目から) `;
+      const del = document.createElement('button');
+      del.textContent = '削除';
+      del.setAttribute('aria-label', `削除: 拍${t.beat}の拍子`);
+      del.onclick = async () => { ann((await apiJson('/api/timesig_delete?beat=' + t.beat)).message); await refreshRemix(); };
+      li.appendChild(del);
+      tl.appendChild(li);
+    });
+    if (!(d.time_signatures || []).length) { const li = document.createElement('li'); li.textContent = '(拍子の設定なし)'; tl.appendChild(li); }
+  }
+  if ($('metronomeBox')) $('metronomeBox').checked = !!d.metronome;
   const ol = $('tempos');
   ol.innerHTML = '';
   d.tempos.forEach(t => {
@@ -707,6 +765,11 @@ const HELP = 'キー一覧。上下矢印、パターンを選択して自動試
   'Sキー、選択エンティティの音を終わりで止めるかどうかを切り替え(声が重なるときに使います)。' +
   'デリートまたはX、選択エンティティを削除。Z、元に戻す。Y、やり直す。P、いま選んでいるパターンをもう一度試聴。' +
   'G、選択エンティティの情報。I、リミックスの状態。B、カーソルを拍0へ。E、カーソルを最後のエンティティの終わりへ。' +
+  'K、カーソルのエンティティを複数選択に加える・外す。コマンドとA、すべて選択。エスケープ、複数選択を解除。' +
+  'コマンドとC、コピー。コマンドとX、切り取り。コマンドとV、カーソル位置に貼り付け。' +
+  'N、選んでいるものをカスタムパターンとして保存する名前の欄へ。保存したパターンはゲーム一覧の最後にあります。' +
+  'W、選んでいる字幕の文字を入力する欄へ。' +
+  'M、メトロノームのオンとオフ。T、曲に合わせて叩いてテンポを測る。シフトとT、測ったテンポをカーソル位置に設定。' +
   '数字の入力や音楽の読み込みは、タブキーで下のフォームに移動して行ってください。';
 
 // ------------------------------------------------ キーハンドラ
@@ -878,8 +941,9 @@ function saveRemix() {
 }
 function exportAudio() {
   const n = (document.getElementById('fileName')||{}).value || 'remix';
-  ann(n + '.wav を書き出し中。お待ちください');
-  location.href = '/api/export?t=' + Date.now() + fileNameParam();
+  const fmt = (document.getElementById('exportFormat')||{}).value || 'wav';
+  ann(n + '.' + fmt + ' を書き出し中。お待ちください');
+  location.href = '/api/export?format=' + fmt + '&t=' + Date.now() + fileNameParam();
 }
 function exportVideo() {
   const fname = (document.getElementById('fileName')||{}).value || '';
@@ -918,6 +982,43 @@ async function discardAutosave() {
   $('recoverSec').hidden = true;
 }
 
+async function setMetronome(on) {
+  ann((await apiJson('/api/metronome?on=' + (on ? 1 : 0))).message);
+  await refreshRemix();
+}
+
+async function setTimeSig() {
+  const d = await apiJson(`/api/timesig?beat=${$('tsBeat').value}&divisions=${$('tsDiv').value}&unit=${$('tsUnit').value}`);
+  ann(d.message); await refreshRemix();
+}
+
+async function deleteTimeSig() {
+  const d = await apiJson('/api/timesig_delete?beat=' + $('tsBeat').value);
+  ann(d.message); await refreshRemix();
+}
+
+async function setSubtitleText() {
+  const e = entities[selEntity];
+  if (!e || !e.text) { ann('字幕が選ばれていません。編集エリアで字幕にカーソルを合わせてください'); return; }
+  const d = await apiJson('/api/entity_text?uid=' + e.uid + '&text=' + encodeURIComponent($('subtitleText').value));
+  ann(d.message);
+  await refreshRemix();
+  $('editor').focus();
+}
+
+async function savePatternFromForm() {
+  const V = window.RemixVoiceVisual;
+  const uids = V ? [...V.selUids] : [];
+  if (!uids.length && selEntity >= 0 && entities[selEntity]) uids.push(entities[selEntity].uid);
+  if (!uids.length) { ann('パターンにするエンティティが選ばれていません。編集エリアでKキーを使って選んでください'); return; }
+  const name = $('patternName').value.trim();
+  const d = await apiJson('/api/pattern_save?uids=' + uids.join(','), { method: 'POST', body: name });
+  ann(d.message);
+  $('patternName').value = '';
+  if (games[gameIndex] && games[gameIndex].stored) await reloadObjects();
+  $('editor').focus();
+}
+
 async function newRemix() {
   if (!confirm('リミックスを全部消去します。よろしいですか?')) return;
   ann((await apiJson('/api/new')).message); await refreshRemix();
@@ -925,5 +1026,6 @@ async function newRemix() {
 
 loadGames().then(() => { ann('準備完了。' + games.length + 'ゲーム。編集エリアにフォーカスして操作してください。'); });
 </script>
+<script src="/web/visual.js"></script>
 </body>
 </html>

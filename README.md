@@ -12,8 +12,13 @@ RemixVoiceは、目の見えない人がひとりでリズム天国のカスタ�
 - **パターン単位で選んで、選んだ瞬間に試聴**
 - **7言語の効果音**(日本語・英語・ドイツ語・スペイン語・フランス語・イタリア語・韓国語)をゲームごとに切り替え
 - **音楽ファイルの読み込み**、先頭の無音カット、テンポ検出
-- **書き出し**:WAV、YouTube用の動画(MP4)
+- **書き出し**:YouTube用の動画(MP4)も
 - **自動保存**:20秒ごとに控えを取り、次の起動で「前回の続き」から戻せます
+- **見える画面**:目の見える人向けに、RHREのようなタイムライン(アイコン付きのゲーム一覧、ドラッグでの配置・移動・長さ変更、範囲選択、右クリックメニュー、音楽の波形)。VoiceOverからは隠してあるので、読み上げの操作は変わりません
+- **メトロノーム**、**拍子**、**タップでテンポを測る**、**再生速度**
+- **複数選択・コピー・貼り付け**(RHRE/RHREfreshとの間でも)と**カスタムパターン**(RHREfreshの保存パターンもそのまま使えます)
+- **字幕**などRHREの特殊エンティティ。RemixVoiceが鳴らさないもの(画像、プレイアロングなど)も、開いて保存すれば残ります
+- **書き出し**:WAV・MP3・OGG
 
 ## 入手と入れかた
 
@@ -58,6 +63,10 @@ RemixVoice is an unofficial, screen-reader-first editor for making Rhythm Heaven
 built so that blind users can work entirely with the keyboard and VoiceOver on macOS.
 It is compatible with RHRE's sound database and `.rhre3` files (and opens RHREfresh `.rhref` files),
 and reproduces RHRE's playback rules (tempo-following cues, loops, swing, pitch benders, random cues, etc.).
+
+It also has a visual timeline for sighted users (icons, drag and drop, box selection, waveform), so blind and sighted
+people can work on the same remix. Metronome, time signatures, tap tempo, copy/paste (compatible with RHREfresh),
+custom (stored) patterns, subtitles, and WAV/MP3/OGG export are supported.
 
 **Note: the user interface is currently Japanese only.**
 
