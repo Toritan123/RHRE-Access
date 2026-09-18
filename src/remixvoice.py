@@ -696,13 +696,137 @@ class AudioEngine:
 
     def _cache_put(self, key, arr):
         """デコード結果をしまう。上限を超えたら古いものから捨てる"""
-        if key in self.cache:
-            return
-        self.cache[key] = arr
-        self.cache_bytes += arr.nbytes
-        while self.cache_bytes > self.cache_limit and len(self.cache) > 1:
-            old_key = next(iter(self.cache))          # 入れた順に古いものから
-            self.cache_bytes -= self.cache.pop(old_key).nbytes
+        import threading
+        lock = self.__dict__.setdefault("_cache_lock", threading.Lock())
+        with lock:
+            if key in self.cache:
+                return
+            self.cache[key] = arr
+            self.cache_bytes += arr.nbytes
+            while self.cache_bytes > self.cache_limit and len(self.cache) > 1:
+                old_key = next(iter(self.cache))          # 入れた順に古いものから
+                self.cache_bytes -= self.cache.pop(old_key).nbytes
+
+    def music_audio(self, remix):
+        """リミックスの音楽をデコードしたもの。効果音のキャッシュとは別に1つだけ覚えておく。
+        (20分近い音楽は400MB近くになり、効果音のキャッシュに入れると全部を押し出してしまい、
+        再生のたびに音楽も効果音も読み直すことになっていた)"""
+        if remix.music_bytes is None:
+            return None
+        import threading
+        lock = self.__dict__.setdefault("_music_lock", threading.Lock())
+        key = (len(remix.music_bytes), remix.music_name, bool(self.normalize))
+        with lock:
+            if getattr(self, "_music_key", None) == key:
+                return self._music_arr
+            src = os.path.join(self.tmpdir, "music_decode")
+            with open(src, "wb") as f:
+                f.write(remix.music_bytes)
+            ext = os.path.splitext(remix.music_name or "")[1]
+            if ext:
+                os.replace(src, src + ext)
+                src = src + ext
+            arr = None
+            try:
+                limit, self.cache_limit = self.cache_limit, float("inf")   # この1回だけ上限なしで読む
+                arr = self._decode_raw(src, remix.music_name or "music")
+            finally:
+                self.cache_limit = limit
+                # 効果音のキャッシュからは外しておく(別枠で持つため)
+                for k in [k for k in self.cache if k[0] == src]:
+                    self.cache_bytes -= self.cache.pop(k).nbytes
+                try:
+                    os.remove(src)
+                except OSError:
+                    pass
+            self._music_key, self._music_arr = key, arr
+            return arr
+
+    # ---------------------------------------------------------------- 少しずつ作る再生
+    def prepare_stream(self, remix, from_beat, ticks=()):
+        """カーソルから最後までを、必要なところだけその場で作れるように準備する。
+        編集中に中身が変わっても困らないよう、使うものはここで全部写し取る。
+        ticks: メトロノームの [(拍, 小節の頭か)]"""
+        import copy as _copy
+        tempo = _copy.deepcopy(remix.tempo)
+        benders = self.collect_pitch_benders(remix)
+        events = []
+        for e in remix.entities:
+            for obj, beat, dur, vol, semi, cut, cents in self.expand_entity(remix, e):
+                events.append((obj, beat, dur, vol * self.sfx_gain_at(remix, beat), semi, cut, cents))
+        end_beat = remix.end_beat()
+        for _obj, beat, dur_beats, _v, _s, _c, _ct in events:
+            end_beat = max(end_beat, beat + dur_beats)
+        end_sec = tempo.beats_to_seconds(end_beat) + 3.0
+        music = self.music_audio(remix)
+        trim = max(getattr(remix, "music_trim_sec", 0.0), 0.0)
+        if music is not None:
+            end_sec = max(end_sec, len(music) / SAMPLE_RATE - trim + remix.music_start_sec + 1.0)
+        start_sec = tempo.beats_to_seconds(from_beat)
+        # 開始時刻(秒)の順に並べ、窓ごとに必要なものだけ拾えるようにする
+        timed = []
+        for ev in events:
+            obj, beat = ev[0], ev[1]
+            t0 = tempo.beats_to_seconds(beat) - obj.get("earliness", 0.0)
+            t1 = tempo.beats_to_seconds(beat + ev[2])
+            timed.append((t0, t1, ev))
+        timed.sort(key=lambda x: x[0])
+        return {"tempo": tempo, "benders": benders, "events": timed, "start_sec": start_sec,
+                "n": max(int((end_sec - start_sec) * SAMPLE_RATE), SAMPLE_RATE // 10),
+                "music": music, "music_start": remix.music_start_sec, "trim": trim,
+                "music_volumes": sorted(_copy.deepcopy(remix.music_volumes), key=lambda x: x.get("beat", 0)),
+                "ticks": [(tempo.beats_to_seconds(b), acc) for b, acc in ticks]}
+
+    TAIL_SEC = 90.0   # 1つの音がどこまで長く鳴り続けうるか(これより長い音は切れる)
+
+    def stream_window(self, st, a, b):
+        """準備したもののうち、カーソルから a〜b サンプル目(ステレオ float32)を作る"""
+        # 位置は全部まとめて作るとき(render)と同じく int() で切り捨てて求め、あとは整数で足し引きする
+        # (丸め方が違うと1サンプルずれるため)
+        offset = int(st["start_sec"] * SAMPLE_RATE) + a
+        w0_sec = offset / SAMPLE_RATE
+        n = b - a
+        out = np.zeros((n, 2), dtype=np.float32)
+        tempo = st["tempo"]
+        # 音楽
+        m = st["music"]
+        if m is not None:
+            # 音楽の中での位置 = 時刻 - 鳴り始める時刻 + 無音カット
+            m0 = offset - int(st["music_start"] * SAMPLE_RATE) + int(st["trim"] * SAMPLE_RATE)
+            src0, dst0 = max(m0, 0), max(-m0, 0)
+            cnt = min(n - dst0, len(m) - src0)
+            if cnt > 0:
+                seg = m[src0:src0 + cnt]
+                if st["music_volumes"]:
+                    gain = np.ones(cnt, dtype=np.float32)
+                    for mv in st["music_volumes"]:
+                        s = int((tempo.beats_to_seconds(mv.get("beat", 0)) - w0_sec) * SAMPLE_RATE) - dst0
+                        if s < cnt:
+                            gain[max(s, 0):] = mv.get("volume", 100) / 100.0
+                    seg = seg * gain[:, None]
+                out[dst0:dst0 + cnt] += seg
+        # 効果音: この窓で鳴っている可能性があるものだけ(始まりが窓より後のものは次の窓で)
+        w1_sec = w0_sec + n / SAMPLE_RATE
+        for t0, t1, ev in st["events"]:
+            if t0 >= w1_sec:
+                break
+            if max(t1, t0 + self.TAIL_SEC) < w0_sec:
+                continue
+            obj, beat, dur, vol, semi, cut, cents = ev
+            self._render_cue(out, tempo, obj, beat, dur, vol, semi, cut_beat=cut, cents=cents,
+                             offset=offset, pad=0.0, benders=st["benders"])
+        # メトロノーム
+        if st["ticks"]:
+            from editing import CLICK_ACCENT, CLICK_NORMAL
+            for t, accent in st["ticks"]:
+                pos = int(t * SAMPLE_RATE) - offset
+                click = CLICK_ACCENT if accent else CLICK_NORMAL
+                if pos + len(click) <= 0 or pos >= n:
+                    continue
+                c0 = max(-pos, 0)
+                c1 = min(len(click), n - pos)
+                out[pos + c0:pos + c1] += click[c0:c1]
+        return out
 
     def cache_clear(self):
         self.cache.clear()
@@ -851,7 +975,8 @@ class AudioEngine:
                 break
         return gain
 
-    def _render_cue(self, total, tempo, obj, beat, dur_beats, vol, semitone, depth=0, cut_beat=None, cents=0):
+    def _render_cue(self, total, tempo, obj, beat, dur_beats, vol, semitone, depth=0, cut_beat=None, cents=0,
+                    offset=0, pad=None, benders=None):
         """1つのキューをミックスバッファに書き込む(RHRE CueEntityの再生仕様に準拠)。
         - 音は基本的に自然な速さで最後まで再生(伸縮しても音は変わらない)
         - baseBpm付き: テンポに合わせて速さを変え、エンティティ幅で打ち切り。
@@ -898,8 +1023,9 @@ class AudioEngine:
 
         # ピッチベンダー: pitchBending対応キューが、ベンダー区間に重なっていれば音程を上下させる
         bend = None
-        if obj.get("pitchBending") and getattr(self, "_pitch_benders", None):
-            for b0, b1, semi in self._pitch_benders:
+        benders = benders if benders is not None else getattr(self, "_pitch_benders", None)
+        if obj.get("pitchBending") and benders:
+            for b0, b1, semi in benders:
                 if semi and b0 < beat + dur_beats and beat < b1:
                     bend = (b0, b1, semi)
                     break
@@ -979,25 +1105,30 @@ class AudioEngine:
                 if fade > 1:
                     buf[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
 
-        pos = int((start_sec + self._pad_sec) * SAMPLE_RATE)
+        pad = self._pad_sec if pad is None else pad
+        # offset: total がタイムラインのどこから始まるか(サンプル)。再生を少しずつ作るときに使う
+        pos = int((start_sec + pad) * SAMPLE_RATE) - offset
         if pos < 0:
             buf = buf[-pos:]
             pos = 0
-        seg = buf[: len(total) - pos]
-        if len(seg) > 0:
-            total[pos:pos + len(seg)] += seg * vol
+        if pos < len(total):
+            seg = buf[: len(total) - pos]
+            if len(seg) > 0:
+                total[pos:pos + len(seg)] += seg * vol
 
         if depth == 0:
             intro = obj.get("introSound")
             if intro:
                 iobj = self.db.resolve(intro.replace("*", obj["_game"]))
                 if iobj is not None:
-                    self._render_cue(total, tempo, iobj, beat, default_duration(iobj), vol, semitone, depth + 1, cut_beat)
+                    self._render_cue(total, tempo, iobj, beat, default_duration(iobj), vol, semitone, depth + 1, cut_beat,
+                                     offset=offset, pad=pad, benders=benders)
             ending = obj.get("endingSound")
             if ending:
                 eobj = self.db.resolve(ending.replace("*", obj["_game"]))
                 if eobj is not None:
-                    self._render_cue(total, tempo, eobj, beat + dur_beats, default_duration(eobj), vol, semitone, depth + 1)
+                    self._render_cue(total, tempo, eobj, beat + dur_beats, default_duration(eobj), vol, semitone, depth + 1,
+                                     offset=offset, pad=pad, benders=benders)
 
     def render(self, remix, from_beat=0.0):
         """リミックス全体をミックスして (numpy配列, 開始秒) を返す"""
@@ -1011,9 +1142,8 @@ class AudioEngine:
         for _obj, beat, dur_beats, _vol, _st, _cut, _cents in events:
             end_beat = max(end_beat, beat + dur_beats)
         end_sec = tempo.beats_to_seconds(end_beat) + 3.0
-        music = None
+        music = self.music_audio(remix)
         if remix.music_bytes is not None:
-            music = self.decode(remix.music_bytes, remix.music_name or "music")
             if music is not None:
                 trim = max(getattr(remix, "music_trim_sec", 0.0), 0.0)
                 end_sec = max(end_sec, len(music) / SAMPLE_RATE - trim + remix.music_start_sec + 1.0)

@@ -726,9 +726,10 @@ async function deleteEntity() {
 
 async function playFromCursor() {
   if (playing) { stopPlayback(); return; }
-  ann('ミックス中。お待ちください');
   const player = $('player');
-  player.src = '/api/render?from=' + cursorBeat + '&t=' + Date.now();
+  // 最後までを一度に作らず、プレイヤーが読みに来たところだけその場で作る(長い曲でもすぐ鳴る)
+  const metro = $('metronomeBox') && $('metronomeBox').checked ? 1 : 0;
+  player.src = '/api/stream?from=' + cursorBeat + '&metro=' + metro + '&v=' + stateVersion + '&t=' + Date.now();
   try { await player.play(); playing = true; ann('再生中。スペースで停止'); }
   catch (e) { ann('再生できませんでした'); }
   player.onended = () => { playing = false; };

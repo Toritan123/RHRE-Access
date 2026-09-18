@@ -689,7 +689,7 @@ def music_waveform():
     trim = max(getattr(remix, "music_trim_sec", 0.0), 0.0)
     key = (len(remix.music_bytes), remix.music_name, trim)
     if waveform_cache["key"] != key:
-        buf = audio.decode(remix.music_bytes, remix.music_name or "music")
+        buf = audio.music_audio(remix)
         if buf is None:
             return {"present": False}
         buf = buf[int(trim * SAMPLE_RATE):]
@@ -763,6 +763,52 @@ def find_free_track(beat, width):
         if ok:
             return track
     return 0
+
+
+# ---------------------------------------------------------------- 少しずつ作る再生
+# スペースで再生するとき、最後までを一度に作ってから送ると、長い音楽では何秒も待たされる
+# (19分の音楽なら200MBのWAVを毎回作っていた)。そこで「最後までの長さのWAVファイル」が
+# あるように見せ、プレイヤーが読みに来た部分だけをその場で作って返す。巻き戻し・早送りも効く。
+stream_sessions = {}
+stream_lock = threading.Lock()
+
+
+def stream_session(from_beat, metronome):
+    key = (state_version[0], round(from_beat, 6), bool(metronome))
+    with stream_lock:
+        st = stream_sessions.get(key)
+    if st is not None:
+        return st
+    with lock:   # 編集と混ざらないよう、使うものをここで写し取る
+        ticks = []
+        if metronome:
+            end = remix.end_beat() + 4096
+            ticks = editing.metronome_ticks(getattr(remix, "time_signatures", []), from_beat, end)
+        st = audio.prepare_stream(remix, from_beat, ticks)
+    st["cursor"] = {"pos": None, "acc": None}
+    with stream_lock:
+        if len(stream_sessions) > 6:
+            stream_sessions.clear()
+        stream_sessions[key] = st
+    return st
+
+
+def warm_music():
+    """音楽を裏で読み込んでおく(最初の再生で待たないように)"""
+    def work():
+        try:
+            audio.music_audio(remix)
+        except Exception:
+            pass
+    threading.Thread(target=work, daemon=True, name="music-warm").start()
+
+
+def wav_header(n_samples):
+    import struct
+    data = n_samples * 4
+    return (b"RIFF" + struct.pack("<I", 36 + data) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, 2, SAMPLE_RATE, SAMPLE_RATE * 4, 4, 16) +
+            b"data" + struct.pack("<I", data))
 
 
 def render_wav_bytes(remix_obj, from_beat, lead_sec=0.0, metronome=False):
@@ -990,6 +1036,59 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def _stream(self, q):
+        """カーソルから最後までのWAVを、読みに来た範囲(Range)だけ作って返す"""
+        st = stream_session(float(q.get("from", 0)), q.get("metro") == "1")
+        header = wav_header(st["n"])
+        size = len(header) + st["n"] * 4
+        a, b = 0, size - 1
+        rng = self.headers.get("Range", "")
+        m = _re.match(r"bytes=(\d*)-(\d*)", rng)
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                a = int(m.group(1))
+                if m.group(2):
+                    b = min(int(m.group(2)), size - 1)
+            else:
+                a = max(size - int(m.group(2)), 0)
+        if a >= size:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.end_headers()
+            return
+        self.send_response(206 if rng else 200)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(b - a + 1))
+        if rng:
+            self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            if a < len(header):
+                self.wfile.write(header[a:b + 1])
+                a = len(header)
+            # 音の部分: 4バイト=1サンプル(左右16bit)。最初は短く作ってすぐ鳴らし、あとは2秒ずつ
+            ab0, ab1 = a - len(header), b - len(header)    # 音の部分の中でのバイト位置(両端を含む)
+            pos, last = ab0 // 4, ab1 // 4
+            skip = ab0 - pos * 4
+            remaining = ab1 - ab0 + 1
+            win = SAMPLE_RATE // 4
+            while remaining > 0 and pos <= last:
+                n = min(win, last - pos + 1)
+                buf = audio.stream_window(st, pos, pos + n)
+                pcm = (np.clip(buf, -1, 1) * 32767).astype("<i2").tobytes()
+                if skip:
+                    pcm = pcm[skip:]
+                    skip = 0
+                pcm = pcm[:remaining]
+                self.wfile.write(pcm)
+                remaining -= len(pcm)
+                pos += n
+                win = SAMPLE_RATE * 2
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -1023,6 +1122,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(404, b"not found", "text/plain")
                 else:
                     self._send(200, data, "audio/wav", {"Cache-Control": "max-age=600"})
+                return
+            if path == "/api/stream":
+                self._stream(q)
                 return
             if path == "/api/render":
                 with lock:
@@ -1681,6 +1783,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"message": "前回の続きは見つかりませんでした"})
                 return
             missing = remix.load(AUTOSAVE_FILE)
+            warm_music()
             # 控えのファイル名が「開いているファイル」になってしまわないよう、元の名前に戻す
             remix.file_path = found.get("path") or None
             undo_stack.clear()
@@ -1850,7 +1953,7 @@ class Handler(BaseHTTPRequestHandler):
                     remix.music_name = q.get("name", "music")
                     remix.dirty = True
                     bump_version()
-                    buf = audio.decode(remix.music_bytes, remix.music_name)
+                    buf = audio.music_audio(remix)
                     if buf is None:
                         self._json({"message": "この音楽ファイルはデコードできませんでした"})
                     else:
@@ -1905,6 +2008,7 @@ class Handler(BaseHTTPRequestHandler):
                         missing = remix.load(tmp)
                         # 一時ファイルの名前ではなく、選んだファイルの名前を覚えておく(保存欄と自動保存に使う)
                         remix.file_path = q.get("name") or None
+                        warm_music()
                         undo_stack.clear()
                         redo_stack.clear()
                         bump_version()
@@ -1958,6 +2062,7 @@ def main():
         try:
             remix.load(opening)
             remix.file_path = opening
+            warm_music()
             print(f"リミックスを開きました: {os.path.basename(opening)}"
                   f"({len(remix.entities)}エンティティ)")
         except Exception as e:
