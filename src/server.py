@@ -285,7 +285,7 @@ def download_database():
 
 
 APP_NAME = "RemixVoice"
-APP_VERSION = "1.0"
+APP_VERSION = "1.1"
 APP_DESC = "リズム天国のリミックスを、キーボードと読み上げだけで作るエディタ"
 
 
