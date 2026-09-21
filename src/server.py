@@ -1772,11 +1772,14 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/save":
             import tempfile
             tmp = tempfile.mktemp(suffix=".rhre3")
+            fn = safe_filename(urllib.parse.unquote(q.get("name", "")), "remix", "rhre3")
             remix.save(tmp)
+            # save() は書き出し先を「開いているファイル」として覚えるが、ここでの書き出し先は
+            # 受け渡し用の一時ファイル。画面に出す名前が tmp…… になってしまうので付け直す
+            remix.file_path = fn
             with open(tmp, "rb") as f:
                 data = f.read()
             os.unlink(tmp)
-            fn = safe_filename(urllib.parse.unquote(q.get("name", "")), "remix", "rhre3")
             self._send(200, data, "application/octet-stream",
                        {"Content-Disposition": "attachment; filename=\"remix.rhre3\"; filename*=UTF-8''"
                                               + urllib.parse.quote(fn)})
