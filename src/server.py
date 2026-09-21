@@ -471,7 +471,7 @@ def note_name(obj, semitone):
 def snapshot():
     return {
         "entities": copy.deepcopy(remix.entities),
-        "tempos": copy.deepcopy(remix.tempo.changes),
+        "tempos": copy.deepcopy(remix.tempo.ordered()),
         "volumes": copy.deepcopy(remix.music_volumes),
         "sfx_volumes": copy.deepcopy(getattr(remix, "sfx_volumes", [])),
         "music_start": remix.music_start_sec,
@@ -483,7 +483,9 @@ def snapshot():
 
 def restore(s):
     remix.entities = copy.deepcopy(s["entities"])
-    remix.tempo.changes = copy.deepcopy(s["tempos"])
+    # テンポの一覧が空の控えは戻さない(万一そんな控えができても曲が壊れないように)
+    if s["tempos"]:
+        remix.tempo.changes = copy.deepcopy(s["tempos"])
     remix.music_volumes = copy.deepcopy(s["volumes"])
     remix.sfx_volumes = copy.deepcopy(s.get("sfx_volumes", []))
     remix.music_start_sec = s["music_start"]
@@ -921,11 +923,13 @@ def _preview_key(obj_id, at_beat=0.0):
     import hashlib
     # 0.01刻みでキーを作ると、テンポを少し動かすたびに別ファイルが増えてしまうので整数に丸める
     bpm = float(round(remix.tempo.bpm_at(at_beat))) if remix else 120.0
-    # カーソル位置(at_beat)が属する区間のスイングを試聴に使う
+    # カーソル位置(at_beat)が属する区間のスイングを試聴に使う。
+    # ここは編集のロックの外で動くので、テンポの一覧は写しを見る
     sr, sd = 50, 1.0
-    if remix and remix.tempo.changes:
-        ch = remix.tempo.changes[0]
-        for c in remix.tempo.changes:
+    changes = remix.tempo.ordered() if remix else []
+    if changes:
+        ch = changes[0]
+        for c in changes:
             if c.beat <= at_beat + 1e-9:
                 ch = c
         sr, sd = ch.swing_ratio, ch.swing_division
@@ -1314,7 +1318,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({
                 "entities": [entity_info(i, e) for i, e in enumerate(remix.entities)],
                 "tempos": [{"beat": t.beat, "bpm": t.bpm, "swing": swing_label(t),
-                            "width": t.width} for t in remix.tempo.changes],
+                            "width": t.width} for t in remix.tempo.ordered()],
                 "music": (remix.music_name or "なし") + f"(開始位置{remix.music_start_sec:g}秒 = 拍{beat_of(remix.music_start_sec):g}"
                          + (f"、無音カット{remix.music_trim_sec:.2f}秒" if getattr(remix, "music_trim_sec", 0) > 0 else "") + ")",
                 "sfx_volumes": sorted(getattr(remix, "sfx_volumes", []), key=lambda v: v.get("beat", 0)),

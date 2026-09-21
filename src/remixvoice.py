@@ -238,10 +238,33 @@ class TempoMap:
     def __init__(self):
         self.changes = [TempoChange(0.0, 120.0)]
 
+    @staticmethod
+    def _in_order(ch):
+        return all(ch[i].beat <= ch[i + 1].beat for i in range(len(ch) - 1))
+
     def sort(self):
-        self.changes.sort(key=lambda t: t.beat)
-        if not self.changes:
+        """拍順に並べ直す(テンポを足したり消したりした側だけが呼ぶ)。
+
+        その場で並べ替えない(changes.sort()を使わない)のには理由がある。
+        Pythonのlist.sort()は並べ替えている間そのリストを空にするので、
+        同じ瞬間に別のしごと(アンドゥ用の控え・自動保存・再生用の写し)が
+        テンポの一覧を読むと『1つも無い』ように見えてしまう。
+        それが控えや保存ファイルに入ると、設定したテンポ変更が全部消える。
+        並べ替えが要るときだけ、新しい一覧を作って差し替える。"""
+        ch = self.changes
+        if not ch:
             self.changes = [TempoChange(0.0, 120.0)]
+        elif not self._in_order(ch):
+            self.changes = sorted(ch, key=lambda t: t.beat)
+
+    def ordered(self):
+        """読む側が使う一覧。共有の一覧には手を触れない(上のsortの説明のとおり)"""
+        ch = self.changes
+        if not ch:
+            return [TempoChange(0.0, 120.0)]
+        if not self._in_order(ch):
+            return sorted(ch, key=lambda t: t.beat)
+        return ch
 
     @staticmethod
     def _swing_to_linear(beat_rel, ratio, period):
@@ -259,9 +282,9 @@ class TempoMap:
 
     def _apply_swing(self, beat):
         """beatが属するテンポ区間のスイング設定を適用した実再生拍を返す"""
-        self.sort()
-        ch = self.changes[0]
-        for c in self.changes:
+        changes = self.ordered()
+        ch = changes[0]
+        for c in changes:
             if c.beat <= beat + 1e-9:
                 ch = c
             else:
@@ -283,16 +306,16 @@ class TempoMap:
 
     def _linear_beats_to_seconds(self, beat):
         """拍→秒。テンポ変更にwidth(緩やかな変化の長さ)があれば直線補間する。"""
-        self.sort()
+        changes = self.ordered()
         sec = 0.0
-        prev = self.changes[0]
+        prev = changes[0]
         prev_bpm = prev.bpm   # 直前区間の一定テンポ
         if beat <= prev.beat:
             return beat * 60.0 / prev.bpm
 
         sec = prev.beat * 60.0 / prev.bpm
         pos = prev.beat       # 秒数を積算済みの拍位置
-        for ch in self.changes[1:] + [None]:
+        for ch in changes[1:] + [None]:
             # prevの区間: [pos, 次の変更点 or beat] まで。prev.widthぶんは前テンポからの傾斜。
             seg_end = beat if ch is None or beat <= ch.beat else ch.beat
             # 傾斜部分(prev.beat〜prev.beat+prev.width)
@@ -319,10 +342,10 @@ class TempoMap:
 
     def bpm_at(self, beat):
         """その拍のテンポ。緩やかな変化(width>0)の途中なら直線補間した値を返す。"""
-        self.sort()
-        prev_bpm = self.changes[0].bpm
-        cur = self.changes[0]
-        for ch in self.changes:
+        changes = self.ordered()
+        prev_bpm = changes[0].bpm
+        cur = changes[0]
+        for ch in changes:
             if ch.beat <= beat + 1e-9:
                 prev_bpm = cur.bpm if ch is not cur else prev_bpm
                 cur = ch
@@ -455,6 +478,8 @@ class Remix:
                 self._rhre_music_key = key
                 self._rhre_music = music_for_rhre(music_bytes, music_name)
             music_bytes, music_name = self._rhre_music
+        # テンポの一覧はここで写し取る(書き出している最中に変わらないように)
+        tempo_changes = self.tempo.ordered()
         tree = {
             "version": "v3.20.6",
             "databaseVersion": self.db.version,
@@ -485,7 +510,7 @@ class Remix:
                      "bpm": t.bpm, "width": t.width,
                      "swingRatio": t.swing_ratio, "swingDivision": t.swing_division,
                      "isImmutable": i == 0}
-                    for i, t in enumerate(self.tempo.changes)]},
+                    for i, t in enumerate(tempo_changes)]},
                 "musicVolumes": {"trackers": self.music_volumes},
             },
             "remixVoiceSfxVolumes": self.sfx_volumes,
@@ -544,13 +569,13 @@ class Remix:
                 bool(node.get("stopAtEnd", False)),
                 extra={k: v for k, v in node.items() if k not in self.KNOWN_ENTITY_KEYS}))
         self.entities.sort(key=lambda x: (x.beat, x.track))
-        self.tempo.changes = []
-        for t in tree.get("trackers", {}).get("tempos", {}).get("trackers", []):
-            self.tempo.changes.append(TempoChange(
-                t.get("beat", 0.0), t.get("bpm", 120.0), t.get("width", 0.0),
-                t.get("swingRatio", 50), t.get("swingDivision", 1.0)))
-        if not self.tempo.changes:
-            self.tempo.changes = [TempoChange(0.0, 120.0)]
+        # いったん別の一覧に組み立ててから入れ替える(読んでいる最中の
+        # 別のしごとに、テンポが1つも無い状態を見せないため)
+        loaded = [TempoChange(t.get("beat", 0.0), t.get("bpm", 120.0), t.get("width", 0.0),
+                              t.get("swingRatio", 50), t.get("swingDivision", 1.0))
+                  for t in tree.get("trackers", {}).get("tempos", {}).get("trackers", [])]
+        self.tempo.changes = loaded or [TempoChange(0.0, 120.0)]
+        self.tempo.sort()
         self.music_volumes = tree.get("trackers", {}).get("musicVolumes", {}).get("trackers", [])
         self.sfx_volumes = tree.get("remixVoiceSfxVolumes", []) or []
         self.file_path = path
