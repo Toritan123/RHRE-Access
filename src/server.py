@@ -584,15 +584,9 @@ def sorted_games():
     def key(g):
         lang = g.get("language") or ""
         pref = 0 if lang == "ja" else (1 if g.get("groupDefault") or lang in ("", "en") else 2)
-        # ミラクルスターズ(groove)はザ・ベスト+の後ろ。
-        # 自分で入れた効果音パック(compat_sounds)はその後、自作カスタムは末尾。
+        # ミラクルスターズ(groove)はザ・ベスト+の後ろ。カスタムは末尾にまとめる。
         series_order = {"tengoku": 1, "ds": 2, "fever": 3, "megamix": 4, "groove": 5, "other": 6, "side": 7}
-        if g.get("_compat"):
-            order = 8
-        elif g.get("_custom"):
-            order = 9
-        else:
-            order = series_order.get(g.get("series", ""), 10)
+        order = 8 if g.get("_custom") else series_order.get(g.get("series", ""), 9)
         second = order_index(g) if by_play else normalize(g.get("group") or g.get("name", ""))
         return (order, second, normalize(g.get("group") or g.get("name", "")), pref)
     games = sorted(db.games.values(), key=key)
@@ -661,9 +655,13 @@ def obj_display_name(obj):
 
 
 def obj_info(obj):
+    kind = KIND_JA.get(obj["type"], obj["type"])
+    # 公式のゲームに合流させたカスタムの音は、どこから来たのか分かるようにする
+    if obj.get("_custom") and not db.games.get(obj["_game"], {}).get("_custom"):
+        kind += "・カスタム"
     return {"id": obj["_fullId"],
             "name": obj_display_name(obj),
-            "kind": KIND_JA.get(obj["type"], obj["type"]),
+            "kind": kind,
             "dur": round(default_duration(obj), 3)}
 
 
@@ -1230,8 +1228,7 @@ class Handler(BaseHTTPRequestHandler):
                         "games": [
                 {"id": g["id"],
                  "name": display_game_name(g),
-                 "series": ("カスタムSFX" if g.get("_compat") else "自作カスタム") if g.get("_custom")
-                           else SERIES_JA.get(g.get("series", ""), ""),
+                 "series": "カスタム" if g.get("_custom") else SERIES_JA.get(g.get("series", ""), ""),
                  "langs": [{"id": v["id"],
                             "label": LANG_JA.get(v.get("language") or "", v.get("language") or "?")}
                            for v in game_variants(g)]}
