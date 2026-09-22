@@ -157,8 +157,9 @@ class SfxDatabase:
                         self.deprecated[dep] = oid
                 count += 1
 
-        # 互換フォルダ: ゲームとしては登録せず、まだ無いオブジェクトIDだけ拾う。
+        # 互換フォルダ(自分で入れた効果音パック)。公式データベースに無いIDだけ拾う。
         # これで古いリミックス(Groove Pac時代など)のIDが解決でき、音も鳴る。
+        # そのパックにしか無い音は、ゲームとしても一覧に出して置けるようにする。
         if os.path.isdir(COMPAT_DIR):
             for gid in sorted(os.listdir(COMPAT_DIR)):
                 gdir = os.path.join(COMPAT_DIR, gid)
@@ -170,18 +171,36 @@ class SfxDatabase:
                     data = json.loads(text)
                 except Exception:
                     continue
+                own = []
                 for obj in data["objects"]:
                     oid = obj["id"].replace("*", data["id"])
                     if oid in self.objects:
                         continue
                     obj = dict(obj)
                     obj["_fullId"] = oid
+                    # パターンの中のキューは「*」をゲームIDに置き換えて探すので、
+                    # _game は元のゲームID(音のIDと同じ綴り)のままにしておく
                     obj["_game"] = data["id"]
                     obj["_compat"] = True
                     self.objects[oid] = obj
                     self.obj_dir[oid] = gdir
+                    own.append(obj)
                     for dep in obj.get("deprecatedIDs", []):
                         self.deprecated.setdefault(dep, oid)
+                if not own:
+                    continue
+                # 同じゲームが公式データベースにもあることが多いので、名前で見分けられるようにする
+                # (例: 「Soda Hop」と「Soda Hop (カスタムSFX)」)。IDもぶつからないように分ける。
+                key = data["id"] if data["id"] not in self.games else "compat-" + data["id"]
+                game = dict(data)
+                game["id"] = key
+                game["name"] = (data.get("name") or data["id"]) + " (カスタムSFX)"
+                game["objects"] = own
+                game["_dir"] = gdir
+                game["_custom"] = True
+                game["_compat"] = True
+                self.games[key] = game
+                count += 1
         return count
 
     def resolve(self, oid):
