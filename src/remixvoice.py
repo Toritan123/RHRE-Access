@@ -131,10 +131,10 @@ class SfxDatabase:
                 pass
         count = 0
         # 公式データベース → カスタム(customSounds) → 効果音パック(compat_sounds) の順に読む。
-        # 同じIDのゲームが二度出てきたら、あとのものは先のゲームに合流させ、
-        # まだ無い音だけを足す。RHREはカスタムが公式を丸ごと置き換えるが、それだと
-        # 置き換えた側に無い音が、前に作ったリミックスごと鳴らなくなってしまうため。
-        # 同じIDの音はいつも先に読んだほう(公式)を使うので、昔のリミックスの音は変わらない。
+        # カスタム側に公式と同じIDのゲームがあっても、中身を混ぜたり公式を置き換えたりはしない。
+        # そのゲームはそのまま「カスタム」として別に並べる(一覧・選択用のIDだけ分ける)。
+        # 音のIDは data.json のまま。同じIDの音は先に読んだほう(公式)が鳴るので、
+        # 前に作ったリミックスの鳴り方は変わらない。
         roots = [(GAMES_DIR, False)]
         roots += [(d, True) for d in CUSTOM_DIRS + [COMPAT_DIR] if os.path.isdir(d)]
         for root, custom in roots:
@@ -150,14 +150,8 @@ class SfxDatabase:
                     data = json.loads(text)
                 except Exception:
                     continue
-                target = self.games.get(data["id"])
-                if target is None:
-                    data["_dir"] = gdir
-                    data["_custom"] = custom
-                    self.games[data["id"]] = data
-                    target = data
-                    count += 1
-                kept = []
+                real_id = data["id"]      # 音のIDに使われている本来のゲームID
+                objects = []
                 for obj in data.get("objects", []):
                     oid = obj["id"].replace("*", data["id"])
                     known = self.objects.get(oid)
@@ -169,8 +163,7 @@ class SfxDatabase:
                         obj["_game"] = data["id"]
                         if custom:
                             obj["_custom"] = True
-                            # 合流させた音は音源フォルダが本体と違うので覚えておく
-                            self.obj_dir[oid] = gdir
+                            self.obj_dir[oid] = gdir     # 音源はこのフォルダにある
                         self.objects[oid] = obj
                         for dep in obj.get("deprecatedIDs", []):
                             if custom:
@@ -178,14 +171,19 @@ class SfxDatabase:
                             else:
                                 self.deprecated[dep] = oid
                         known = obj
-                    elif target is not data:
-                        continue          # もうある音は足さない(公式のものを使う)
-                    if target is data:
-                        kept.append(known)
-                    else:
-                        target["objects"].append(known)
-                if target is data:
-                    data["objects"] = kept
+                    # 同じIDの音が先にあれば、その音をこのゲームにも並べる(鳴るのは先のほう)
+                    objects.append(known)
+                # 公式に同じIDのゲームがあるときは、一覧で指すためのIDだけ分ける
+                key = real_id
+                while key in self.games:
+                    key = "custom-" + key
+                data["id"] = key
+                data["_realId"] = real_id
+                data["_dir"] = gdir
+                data["_custom"] = custom
+                data["objects"] = objects
+                self.games[key] = data
+                count += 1
         return count
 
     def resolve(self, oid):

@@ -655,13 +655,9 @@ def obj_display_name(obj):
 
 
 def obj_info(obj):
-    kind = KIND_JA.get(obj["type"], obj["type"])
-    # 公式のゲームに合流させたカスタムの音は、どこから来たのか分かるようにする
-    if obj.get("_custom") and not db.games.get(obj["_game"], {}).get("_custom"):
-        kind += "・カスタム"
     return {"id": obj["_fullId"],
             "name": obj_display_name(obj),
-            "kind": kind,
+            "kind": KIND_JA.get(obj["type"], obj["type"]),
             "dur": round(default_duration(obj), 3)}
 
 
