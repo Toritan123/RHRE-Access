@@ -50,6 +50,23 @@ def _pick_sfx_root():
 
 SFX_ROOT = _pick_sfx_root()
 GAMES_DIR = os.path.join(SFX_ROOT, "games")
+SFX_PARENT = os.path.dirname(SFX_ROOT)          # 例: ~/.rhre3/sfx
+# 取得元のブランチ。master は安定版で、RHRE本体(読み上げ版)も同じ場所を使う。
+# dev は新しいゲームや修正が先に入る開発版。RHRE本体(v3.20.6)はこの版を読めない
+# (current.json の editor が v4.0.0 で、自分より新しい版だと起動時に止まる)うえ、
+# 起動するたびに master へ戻してしまうので、dev は別のフォルダに置いて本体には触らせない。
+SFX_BRANCHES = ("master", "dev")
+
+
+def sfx_root_for(branch):
+    return os.path.join(SFX_PARENT, "dev" if branch == "dev" else "master")
+
+
+def set_sfx_root(root):
+    """使う効果音データベースの場所を切り替える(次の SfxDatabase.load から効く)"""
+    global SFX_ROOT, GAMES_DIR
+    SFX_ROOT = root
+    GAMES_DIR = os.path.join(root, "games")
 CUSTOM_DIR = os.path.expanduser("~/.rhre3/customSounds")
 # RHREfreshは自作ゲームを ~/.rhrefresh/customSounds に移すので、そちらも読む
 CUSTOM_DIRS = [os.path.join(h, "customSounds") for h in RHRE_HOMES]
@@ -62,6 +79,10 @@ COMPAT_DIR = os.path.expanduser("~/.rhre3/compat_sounds")
 # TheAlternateDoctor版を使う(リズム天国ミラクルスターズを含む)。
 SFX_REPO = "https://github.com/TheAlternateDoctor/RHRE-database.git"
 SFX_ZIP = "https://codeload.github.com/TheAlternateDoctor/RHRE-database/zip/refs/heads/master"
+
+
+def sfx_zip_url(branch):
+    return "https://codeload.github.com/TheAlternateDoctor/RHRE-database/zip/refs/heads/" + branch
 
 
 def _find_ffmpeg():
@@ -114,7 +135,14 @@ class SfxDatabase:
     def load(self, required=True):
         """効果音データベースを読み込む。
         required=False なら、見つからなくても終了せず空のまま返す
-        (アプリ版は起動後に画面からダウンロードできるようにするため)。"""
+        (アプリ版は起動後に画面からダウンロードできるようにするため)。
+        読み直すとき(ブランチの切り替えなど)のために、前の内容はここで空にする。"""
+        self.games = {}
+        self.objects = {}
+        self.deprecated = {}
+        self.aliases = {}
+        self.obj_dir = {}
+        self.version = -1
         self.missing = not os.path.isdir(GAMES_DIR)
         if self.missing:
             if required:

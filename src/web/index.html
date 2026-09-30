@@ -261,7 +261,15 @@ RHREやRHREfreshでコピーしたものも貼り付けられ、RemixVoiceでコ
 <h3 id="h-dbupdate">効果音データベースの更新</h3>
 <p>新しいゲームが追加されたときは、ここから最新版に更新できます
 (取得元: TheAlternateDoctor版のRHRE効果音データベース)。</p>
-<p><button onclick="startDbDownload()">効果音データベースを最新にする</button></p>
+<p id="dbInfo">読み込み中...</p>
+<fieldset>
+<legend>使う効果音データベース</legend>
+<label><input type="radio" name="dbBranch" value="master" onchange="switchDbBranch(this.value)"> 安定版(master)</label>
+<label><input type="radio" name="dbBranch" value="dev" onchange="switchDbBranch(this.value)"> 開発版(dev)。新しいゲームや修正が先に入ります</label>
+</fieldset>
+<p>開発版は安定版とは別の場所に入るので、RHRE本体と読み上げ版は今までどおり安定版を使います。
+切り替えはいつでもできて、取得済みのほうへはすぐに戻れます。</p>
+<p><button onclick="startDbDownload(selectedDbBranch())">選んだほうを最新にする</button></p>
 <p id="dbUpdateProgress" role="status" aria-live="polite"></p>
 
 <h3 id="h-about">このアプリについて</h3>
@@ -326,6 +334,7 @@ async function loadGames() {
   await reloadObjects();
   await refreshRemix();
   apiJson('/api/cache_info').then(d => { $('cacheInfo').textContent = d.text; }).catch(() => {});
+  showDbInfo();
   apiJson('/api/about').then(d => {
     $('aboutInfo').textContent = d.text;
     // 効果音データベースがまだ無いときは、取得の案内を前に出す
@@ -519,10 +528,29 @@ async function cycleEntityLanguage(dir) {
 // ------------------------------------------------ 効果音データベースの取得
 let dbTimer = null;
 
-async function startDbDownload() {
+function selectedDbBranch() {
+  const r = document.querySelector('input[name="dbBranch"]:checked');
+  return r ? r.value : 'master';
+}
+
+async function showDbInfo() {
+  const d = await apiJson('/api/db_info');
+  if ($('dbInfo')) $('dbInfo').textContent = d.text;
+  document.querySelectorAll('input[name="dbBranch"]').forEach(r => { r.checked = (r.value === d.branch); });
+  return d;
+}
+
+async function switchDbBranch(branch) {
+  const d = await apiJson('/api/db_switch?branch=' + encodeURIComponent(branch));
+  ann(d.message);
+  if (d.reload) setTimeout(() => location.reload(), 2500);
+  else if (!d.need_download) showDbInfo();
+}
+
+async function startDbDownload(branch) {
   const btn = $('dbDownloadBtn');
   if (btn) btn.disabled = true;
-  const d = await apiJson('/api/db_setup');
+  const d = await apiJson('/api/db_setup' + (branch ? '?branch=' + encodeURIComponent(branch) : ''));
   ann(d.message);
   clearInterval(dbTimer);
   let lastSaid = -1;

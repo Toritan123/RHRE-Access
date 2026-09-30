@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 import editing
+import remixvoice as rv
 from remixvoice import (FFMPEG, HAS_FFMPEG, RHRE_MUSIC_EXTS, SfxDatabase, Remix, AudioEngine, TempoChange,
                         default_duration, normalize, detect_leading_silence, detect_bpm,
                         SAMPLE_RATE, SERIES_JA)
@@ -194,14 +195,65 @@ def _db_set(state, percent, message, error=""):
     db_setup.update(state=state, percent=int(percent), message=message, error=error)
 
 
-def download_database():
+BRANCH_FILE = os.path.join(SUPPORT_DIR, "db_branch.txt")
+BRANCH_JA = {"master": "安定版(master)", "dev": "開発版(dev)"}
+
+
+def saved_branch():
+    """使うことにしている効果音データベースのブランチ(アプリを入れ替えても残る場所に覚えておく)"""
+    try:
+        with open(BRANCH_FILE, encoding="utf-8") as f:
+            b = f.read().strip()
+        return b if b in rv.SFX_BRANCHES else "master"
+    except OSError:
+        return "master"
+
+
+def save_branch(branch):
+    try:
+        os.makedirs(SUPPORT_DIR, exist_ok=True)
+        with open(BRANCH_FILE, "w", encoding="utf-8") as f:
+            f.write(branch)
+    except OSError:
+        pass
+
+
+def branch_ready(branch):
+    return os.path.isdir(os.path.join(rv.sfx_root_for(branch), "games"))
+
+
+def current_branch():
+    return "dev" if os.path.normpath(rv.SFX_ROOT) == os.path.normpath(rv.sfx_root_for("dev")) else "master"
+
+
+def reload_database():
+    """効果音データベースを読み直す(呼ぶ側が lock を持っていること)。
+    前のデータベースの音が残らないよう、音と試聴の控えも捨てる"""
+    n = db.load(required=False)
+    for gid, g in db.games.items():
+        jp = jp_game_name(g.get("name", ""))
+        if jp:
+            db.aliases[gid] = jp
+    build_variants()
+    if audio is not None:
+        audio.cache_clear()
+    preview_cache.clear()
+    render_cache["version"] = -1
+    with stream_lock:
+        stream_sessions.clear()
+    return n
+
+
+def download_database(branch="master"):
     """効果音データベースを取得する。gitがあれば浅いクローン(あとで更新できる)、
-    無ければZIPを展開する。進み具合は db_setup に書き込む。"""
+    無ければZIPを展開する。進み具合は db_setup に書き込む。
+    branch は master(安定版)か dev(開発版)。dev は別のフォルダに入れる(sfx_root_for の説明)。"""
     import shutil as _sh
     import zipfile
     import urllib.request
-    from remixvoice import SFX_REPO, SFX_ZIP, SFX_ROOT
-    target = SFX_ROOT                       # 例: ~/.rhre3/sfx/master
+    from remixvoice import SFX_REPO
+    branch = branch if branch in rv.SFX_BRANCHES else "master"
+    target = rv.sfx_root_for(branch)        # 例: ~/.rhre3/sfx/master、~/.rhre3/sfx/dev
     parent = os.path.dirname(target)        # 例: ~/.rhre3/sfx
     tmp = target + ".tmp"
     try:
@@ -214,7 +266,7 @@ def download_database():
         if git:
             _db_set("running", 2, "効果音データベースをダウンロードしています")
             proc = subprocess.Popen(
-                [git, "clone", "--depth", "1", "--progress", SFX_REPO, tmp],
+                [git, "clone", "--depth", "1", "--branch", branch, "--progress", SFX_REPO, tmp],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, errors="replace", bufsize=1)
             last = 0
@@ -237,7 +289,7 @@ def download_database():
         else:
             _db_set("running", 2, "効果音データベースをダウンロードしています")
             zpath = os.path.join(parent, "db.zip")
-            with urllib.request.urlopen(SFX_ZIP) as r, open(zpath, "wb") as f:
+            with urllib.request.urlopen(rv.sfx_zip_url(branch)) as r, open(zpath, "wb") as f:
                 total = int(r.headers.get("Content-Length") or 0)
                 got = 0
                 last = 0
@@ -255,7 +307,7 @@ def download_database():
             with zipfile.ZipFile(zpath) as z:
                 z.extractall(parent)
             os.remove(zpath)
-            extracted = os.path.join(parent, "RHRE-database-master")
+            extracted = os.path.join(parent, "RHRE-database-" + branch)
             os.rename(extracted, tmp)
 
         if not os.path.isdir(os.path.join(tmp, "games")):
@@ -271,14 +323,12 @@ def download_database():
 
         _db_set("running", 98, "効果音を読み込んでいます")
         with lock:
-            n = db.load(required=False)
-            for gid, g in db.games.items():
-                jp = jp_game_name(g.get("name", ""))
-                if jp:
-                    db.aliases[gid] = jp
-            build_variants()
-        _db_set("done", 100, f"効果音データベースの用意ができました。{n}ゲームです。"
-                             "このページを読み込み直すと使えます。")
+            rv.set_sfx_root(target)
+            save_branch(branch)
+            reload_database()
+        n = sum(1 for g in db.games.values() if not g.get("_custom"))
+        _db_set("done", 100, f"効果音データベース{BRANCH_JA[branch]}の用意ができました。"
+                             f"第{db.version}版、{n}ゲームです。このページを読み込み直すと使えます。")
     except Exception as e:
         _sh.rmtree(tmp, ignore_errors=True)
         _db_set("error", 0, "ダウンロードに失敗しました", str(e))
@@ -932,7 +982,8 @@ def _preview_key(obj_id, at_beat=0.0):
             if c.beat <= at_beat + 1e-9:
                 ch = c
         sr, sd = ch.swing_ratio, ch.swing_division
-    fname = hashlib.md5(f"{obj_id}|{bpm}|sw{sr}_{sd}|v10|{int(audio.normalize)}".encode()).hexdigest() + ".wav"
+    dbkey = "" if current_branch() == "master" else f"|db{current_branch()}{db.version}"
+    fname = hashlib.md5(f"{obj_id}|{bpm}|sw{sr}_{sd}|v10|{int(audio.normalize)}{dbkey}".encode()).hexdigest() + ".wav"
     return fname, bpm, sr, sd
 
 
@@ -1844,12 +1895,38 @@ class Handler(BaseHTTPRequestHandler):
                         "gameName": display_game_name(game) if game else ""})
 
         elif path == "/api/db_setup":
+            branch = q.get("branch", current_branch())
+            branch = branch if branch in rv.SFX_BRANCHES else "master"
             if db_setup["state"] != "running":
                 _db_set("running", 0, "準備しています")
-                threading.Thread(target=download_database, daemon=True).start()
-            self._json({"message": "効果音データベースのダウンロードを始めました。"
+                threading.Thread(target=download_database, args=(branch,), daemon=True).start()
+            self._json({"message": f"効果音データベース{BRANCH_JA[branch]}のダウンロードを始めました。"
                                    "回線によっては10分以上かかります。"
                                    "進み具合は読み上げでお知らせします。"})
+
+        elif path == "/api/db_info":
+            n = sum(1 for g in db.games.values() if not g.get("_custom"))
+            self._json({"branch": current_branch(), "version": db.version, "games": n,
+                        "ready": {b: branch_ready(b) for b in rv.SFX_BRANCHES},
+                        "text": f"いま使っている効果音データベース: {BRANCH_JA[current_branch()]}、"
+                                f"第{db.version}版、{n}ゲーム"})
+
+        elif path == "/api/db_switch":
+            branch = q.get("branch", "master")
+            if branch not in rv.SFX_BRANCHES:
+                self._json({"message": "そのブランチはありません"})
+            elif branch == current_branch():
+                self._json({"message": f"もう{BRANCH_JA[branch]}を使っています"})
+            elif not branch_ready(branch):
+                self._json({"message": f"{BRANCH_JA[branch]}はまだ取得していません。"
+                                       "「選んだほうを最新にする」で取得してください", "need_download": True})
+            else:
+                rv.set_sfx_root(rv.sfx_root_for(branch))
+                save_branch(branch)
+                reload_database()
+                n = sum(1 for g in db.games.values() if not g.get("_custom"))
+                self._json({"message": f"{BRANCH_JA[branch]}に切り替えました。第{db.version}版、{n}ゲームです",
+                            "reload": True})
 
         elif path == "/api/db_progress":
             self._json(dict(db_setup))
@@ -1868,7 +1945,7 @@ class Handler(BaseHTTPRequestHandler):
                     "動画の書き出しも使えません。"
                     "ターミナルで brew install ffmpeg を実行すると本来の音になります。")
             if db.version >= 0:
-                dbver = f"第{db.version}版"
+                dbver = f"{BRANCH_JA[current_branch()]}第{db.version}版"
             else:
                 dbver = "版数不明"
             if getattr(db, "missing", False):
@@ -2048,6 +2125,9 @@ def main():
         except OSError:
             pass
     print("RemixVoice GUI を起動しています。データベース読み込み中...")
+    # 開発版(dev)を使うことにしていて、取得済みならそちらを読む
+    if saved_branch() == "dev" and branch_ready("dev"):
+        rv.set_sfx_root(rv.sfx_root_for("dev"))
     n = db.load(required=not APP_MODE)
     for gid, g in db.games.items():
         jp = jp_game_name(g.get("name", ""))
