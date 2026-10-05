@@ -754,6 +754,17 @@ def music_waveform():
             "name": remix.music_name, "peaks": waveform_cache["data"]}
 
 
+def fixed_widths_note():
+    """読み込みで長さを直したエンティティがあれば知らせる(直したものは保存し直すとRHREでも正しく鳴る)"""
+    n = getattr(remix, "fixed_widths", 0)
+    if not n:
+        return ""
+    remix.dirty = True
+    bump_version()          # 自動保存にも直した長さを残す
+    return (f"。{n}個のパターンの長さが以前のRemixVoiceの計算違いで違う長さで保存されていたので、"
+            "RHREと同じ長さに直しました。保存し直すとRHREでも正しい速さで鳴ります")
+
+
 def entities_by_uids(text):
     """"12,15,20" のようなuidの並びから、エンティティの一覧を作る(見つからないものは飛ばす)"""
     want = set()
@@ -1851,6 +1862,7 @@ class Handler(BaseHTTPRequestHandler):
             m = f"前回の続きを復元しました。エンティティ{len(remix.entities)}個"
             if missing:
                 m += f"。{len(missing)}個は見つからずスキップ"
+            m += fixed_widths_note()
             self._json({"message": m})
 
         elif path == "/api/autosave_discard":
@@ -2098,6 +2110,7 @@ class Handler(BaseHTTPRequestHandler):
                         m = f"開きました。エンティティ{len(remix.entities)}個"
                         if missing:
                             m += f"。{len(missing)}個は見つからずスキップ"
+                        m += fixed_widths_note()
                         self._json({"message": m})
                     finally:
                         os.unlink(tmp)

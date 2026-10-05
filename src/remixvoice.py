@@ -143,6 +143,7 @@ class SfxDatabase:
         self.aliases = {}
         self.obj_dir = {}
         self.version = -1
+        _DURATION_DB[0] = self
         self.missing = not os.path.isdir(GAMES_DIR)
         if self.missing:
             if required:
@@ -599,6 +600,18 @@ class Remix:
                 bool(node.get("stopAtEnd", False)),
                 extra={k: v for k, v in node.items() if k not in self.KNOWN_ENTITY_KEYS}))
         self.entities.sort(key=lambda x: (x.beat, x.track))
+        # 伸縮できないパターン・ランダムキューは、RHREでは長さを変えられない。本来の長さと
+        # 違うのは、以前のRemixVoiceの計算違いで保存されたもの(RHREで中身が押し縮められて
+        # 速く鳴る)なので、本来の長さに直しておく。保存し直せばRHREでも正しく鳴る。
+        self.fixed_widths = 0
+        for e in self.entities:
+            obj = self.db.resolve(e.datamodel)
+            if obj is None or obj["type"] not in ("pattern", "randomCue") or obj.get("stretchable"):
+                continue
+            natural = default_duration(obj)
+            if abs(e.width - natural) > 1e-6:
+                e.width = natural
+                self.fixed_widths += 1
         # いったん別の一覧に組み立ててから入れ替える(読んでいる最中の
         # 別のしごとに、テンポが1つも無い状態を見せないため)
         loaded = [TempoChange(t.get("beat", 0.0), t.get("bpm", 120.0), t.get("width", 0.0),
@@ -613,16 +626,34 @@ class Remix:
         return missing
 
 
-def default_duration(obj):
+# 長さの計算でパターンの中の参照先を引くための、いま使っている効果音データベース
+_DURATION_DB = [None]
+
+
+def _pointer_duration(owner, pointer, depth):
+    """RHRE準拠(CuePointer.duration): 長さが書いていない参照は、参照先そのものの長さ。
+    以前は1拍とみなしていたため、2〜4拍の型を選ぶランダムキュー(レスラー会見など)を
+    1拍の長さで保存してしまい、RHREで開くと中身が1拍に押し縮められて速く鳴っていた。"""
+    d = pointer.get("duration") or 0
+    if d > 0:
+        return d
+    db = _DURATION_DB[0]
+    target = db.resolve(pointer["id"].replace("*", owner.get("_game", ""))) if db is not None else None
+    if target is None or depth > 8:
+        return 1.0
+    return default_duration(target, depth + 1)
+
+
+def default_duration(obj, depth=0):
     t = obj["type"]
     if t == "cue":
         return obj.get("duration", 1.0)
     if t == "pattern":
-        return max((c.get("beat", 0.0) + c.get("duration", 1.0) for c in obj["cues"]), default=1.0)
+        return max((c.get("beat", 0.0) + _pointer_duration(obj, c, depth) for c in obj["cues"]), default=1.0)
     if t == "keepTheBeat":
         return obj.get("defaultDuration", 2.0)
     if t == "randomCue":
-        return max((c.get("duration", 1.0) for c in obj["cues"]), default=1.0)
+        return max((_pointer_duration(obj, c, depth) for c in obj["cues"]), default=1.0)
     if t == "equidistant":
         # RHRE仕様: エンティティの幅は1ステップぶんの距離
         return obj.get("distance", 1.0)
@@ -635,7 +666,7 @@ def cue_duration(db, pointer):
         return pointer["duration"]
     obj = db.resolve(pointer["id"])
     if obj is not None:
-        return obj.get("duration", 1.0)
+        return default_duration(obj)     # 参照先がパターンやランダムキューでも、その長さ
     return 1.0
 
 
