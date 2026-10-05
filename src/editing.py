@@ -112,6 +112,8 @@ OWN_PATTERN_DIR = os.path.expanduser("~/Library/Application Support/RemixVoice/s
 PATTERN_SOURCES = [
     ("own", OWN_PATTERN_DIR, "RemixVoice"),
     ("rhrefresh", os.path.expanduser("~/.rhrefresh/storedPatterns"), "RHREfresh"),
+    # RHREfresh 4.0.1 からの Mac での置き場所
+    ("rhrefresh4", os.path.expanduser("~/Library/Application Support/RHREfresh/storedPatterns"), "RHREfresh"),
     ("rhre3", os.path.expanduser("~/.rhre3/storedPatterns"), "RHRE"),
 ]
 STORED_GAME_ID = "__stored__"

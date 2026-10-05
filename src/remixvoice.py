@@ -33,9 +33,11 @@ except ImportError:
 
 # RHRE本家・RemixVoiceの置き場所 ~/.rhre3 と、
 # RHREfresh(旧RHRE Advance)の置き場所 ~/.rhrefresh(Linuxは ~/.config/RHREfresh)。
+# RHREfresh 4.0.1 からは Mac では ~/Library/Application Support/RHREfresh に移った。
 # RHREfreshだけを使っている人でも、効果音をダウンロードし直さずに済むようにする。
 RHRE_HOMES = [os.path.expanduser("~/.rhre3"),
               os.path.expanduser("~/.rhrefresh"),
+              os.path.expanduser("~/Library/Application Support/RHREfresh"),
               os.path.expanduser("~/.config/RHREfresh")]
 
 
@@ -45,12 +47,20 @@ def _pick_sfx_root():
         cand = os.path.join(home, "sfx", "master")
         if os.path.isdir(os.path.join(cand, "games")):
             return cand
+    # RHREfresh 4.0.1 は sfx/ の中に直接データベースを置く
+    for home in RHRE_HOMES:
+        cand = os.path.join(home, "sfx")
+        if os.path.isdir(os.path.join(cand, "games")):
+            return cand
     return os.path.join(RHRE_HOMES[0], "sfx", "master")
 
 
 SFX_ROOT = _pick_sfx_root()
 GAMES_DIR = os.path.join(SFX_ROOT, "games")
-SFX_PARENT = os.path.dirname(SFX_ROOT)          # 例: ~/.rhre3/sfx
+# ブランチごとの置き場所の親(例: ~/.rhre3/sfx)。RHREfresh 4.0.1 のデータベースを借りているときは
+# そこにブランチのフォルダを作らず、RemixVoiceが取得するぶんは ~/.rhre3/sfx に入れる
+SFX_PARENT = (os.path.dirname(SFX_ROOT) if os.path.basename(SFX_ROOT) in ("master", "dev")
+              else os.path.join(RHRE_HOMES[0], "sfx"))
 # 取得元のブランチ。master は安定版で、RHRE本体(読み上げ版)も同じ場所を使う。
 # dev は新しいゲームや修正が先に入る開発版。RHRE本体(v3.20.6)はこの版を読めない
 # (current.json の editor が v4.0.0 で、自分より新しい版だと起動時に止まる)うえ、
@@ -180,6 +190,10 @@ class SfxDatabase:
                 except Exception:
                     continue
                 real_id = data["id"]      # 音のIDに使われている本来のゲームID
+                # 同じカスタムゲームが2つのフォルダにあるとき(RHREfreshが新しい場所へコピーしたものなど)は
+                # 先に読んだほうだけを使う。別のゲームとして2つ並ぶと紛らわしいため
+                if custom and self.games.get(real_id, {}).get("_custom"):
+                    continue
                 objects = []
                 for obj in data.get("objects", []):
                     oid = obj["id"].replace("*", data["id"])
