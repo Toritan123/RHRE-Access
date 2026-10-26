@@ -384,6 +384,18 @@ def order_index(g):
 
 
 SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "remixvoice_settings.json")
+if APP_MODE:
+    # アプリ版では設定をアプリの外に置く。アプリの中に書くと署名が壊れ(macOSが起動を
+    # 止めることがある)、アプリを入れ替えるたびに設定が消えてしまうため。
+    _bundled_settings = SETTINGS_PATH
+    SETTINGS_PATH = os.path.join(SUPPORT_DIR, "settings.json")
+    if not os.path.exists(SETTINGS_PATH) and os.path.exists(_bundled_settings):
+        try:
+            os.makedirs(SUPPORT_DIR, exist_ok=True)
+            import shutil as _shutil
+            _shutil.copyfile(_bundled_settings, SETTINGS_PATH)
+        except OSError:
+            pass
 settings = {"metronome": False, "name_lang": "ja", "order_mode": "name", "volume_normalize": True,
             "auto_select": True, "sfx_lang": "ja"}
 try:

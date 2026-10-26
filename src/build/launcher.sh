@@ -91,6 +91,8 @@ fi
 cd "$APPDIR"
 export REMIXVOICE_APP=1
 export PYTHONUNBUFFERED=1
+# アプリの中に __pycache__ を書かない(書くとアプリの署名が壊れる)
+export PYTHONDONTWRITEBYTECODE=1
 [ -n "$OPENFILE" ] && export REMIXVOICE_OPEN="$OPENFILE"
 echo "=== 起動 $(date) ${OPENFILE:+開くファイル: $OPENFILE}" >> "$LOG"
 "$PY" -c '

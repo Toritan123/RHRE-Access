@@ -8,7 +8,7 @@ DIST="$(dirname "$SRC")"                    # RemixVoice-dist
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-osacompile -o "$WORK/RemixVoice.app" "$HERE/main.applescript" >/dev/null
+osacompile -s -o "$WORK/RemixVoice.app" "$HERE/main.applescript" >/dev/null   # -s: 開いたままにする(stay-open)
 APP="$WORK/RemixVoice.app"
 mkdir -p "$APP/Contents/Resources/app"
 cp "$SRC/server.py" "$SRC/remixvoice.py" "$SRC/editing.py" "$SRC/game_names_ja.json" "$SRC/game_order.json" \
