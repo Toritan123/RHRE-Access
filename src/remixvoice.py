@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-RemixVoice - 視覚障害者向けリズム天国リミックスエディタ
-ターミナルで動作し、VoiceOverで完全に読み上げられます。
+RemixVoice の効果音データベースと、音を作るエンジン。
 RHREの効果音データベース(~/.rhre3/sfx/master)とファイル形式(.rhre3)に互換。
-依存: ffmpeg(音声デコード)、numpy(ミックス)、afplay(再生)
+macOS・Windows・Linux で動く。依存: numpy、soundfile(ffmpegは任意)
 """
 
 import json
@@ -23,7 +22,7 @@ from dataclasses import dataclass, field
 try:
     import numpy as np
 except ImportError:
-    print("numpyがありません。起動スクリプト(起動_RemixVoice.command)から起動してください。")
+    print("numpyがありません。RemixVoiceの起動用ファイルから起動してください。 / numpy is missing. Start RemixVoice with its launcher.")
     sys.exit(1)
 
 try:
@@ -31,13 +30,33 @@ try:
 except ImportError:
     _soundfile = None
 
+def app_data_dir(name):
+    """アプリのデータを置く場所(OSごとの作法に合わせる)"""
+    if sys.platform == "darwin":
+        return os.path.expanduser(os.path.join("~/Library/Application Support", name))
+    if os.name == "nt":
+        return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/AppData/Roaming"), name)
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), name)
+
+
+def app_cache_dir(name):
+    """消えても作り直せるデータの置き場所"""
+    if sys.platform == "darwin":
+        return os.path.expanduser(os.path.join("~/Library/Caches", name))
+    if os.name == "nt":
+        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local"), name, "Cache")
+    return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), name)
+
+
 # RHRE本家・RemixVoiceの置き場所 ~/.rhre3 と、
 # RHREfresh(旧RHRE Advance)の置き場所 ~/.rhrefresh(Linuxは ~/.config/RHREfresh)。
-# RHREfresh 4.0.1 からは Mac では ~/Library/Application Support/RHREfresh に移った。
+# RHREfresh 4.0.1 からは Mac では ~/Library/Application Support/RHREfresh、
+# Windows では ~/AppData/Roaming/RHREfresh に移った。
 # RHREfreshだけを使っている人でも、効果音をダウンロードし直さずに済むようにする。
 RHRE_HOMES = [os.path.expanduser("~/.rhre3"),
               os.path.expanduser("~/.rhrefresh"),
               os.path.expanduser("~/Library/Application Support/RHREfresh"),
+              os.path.expanduser("~/AppData/Roaming/RHREfresh"),
               os.path.expanduser("~/.config/RHREfresh")]
 
 
@@ -1375,9 +1394,18 @@ class AudioEngine:
         if title:
             draw = ImageDraw.Draw(img)
             font = None
+            windir = os.environ.get("WINDIR", "C:\\Windows")
             for fp in ("/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc",
                        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-                       "/System/Library/Fonts/Supplemental/Arial.ttf"):
+                       "/System/Library/Fonts/Supplemental/Arial.ttf",
+                       os.path.join(windir, "Fonts", "YuGothB.ttc"),
+                       os.path.join(windir, "Fonts", "meiryob.ttc"),
+                       os.path.join(windir, "Fonts", "meiryo.ttc"),
+                       os.path.join(windir, "Fonts", "arialbd.ttf"),
+                       "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+                       "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc",
+                       "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Bold.ttc",
+                       "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
                 if os.path.exists(fp):
                     try:
                         font = ImageFont.truetype(fp, 72)

@@ -52,7 +52,7 @@ music_analysis = {"silence": 0.0, "bpm": None, "conf": 0.0}
 APP_MODE = os.environ.get("REMIXVOICE_APP") == "1"
 # アプリとして動くときの状態ファイル。ランチャーはこれを見て
 # 「もう動いているか」「どのURLか」を判断する(ログを読み取るより確実)
-SUPPORT_DIR = os.path.expanduser("~/Library/Application Support/RemixVoice")
+SUPPORT_DIR = rv.app_data_dir("RemixVoice")
 URL_FILE = os.path.join(SUPPORT_DIR, "url.txt")
 PID_FILE = os.path.join(SUPPORT_DIR, "remixvoice.pid")
 
@@ -407,14 +407,24 @@ except Exception:
 
 
 def system_lang():
-    """Macの言語設定がいちばん上で日本語なら ja、それ以外は en"""
+    """OSの言語がいちばん上で日本語なら ja、それ以外は en"""
     try:
-        out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"],
-                             capture_output=True, text=True, timeout=3).stdout
-        m = _re.search(r'[A-Za-z]{2}', out)
-        return "ja" if m and m.group(0).lower() == "ja" else "en"
+        if sys.platform == "darwin":
+            out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"],
+                                 capture_output=True, text=True, timeout=3).stdout
+            m = _re.search(r'[A-Za-z]{2}', out)
+            return "ja" if m and m.group(0).lower() == "ja" else "en"
+        if os.name == "nt":
+            import ctypes
+            # 0x11 は日本語(LANGID の下位10ビット)
+            return "ja" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x11 else "en"
+        for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"):
+            v = os.environ.get(var)
+            if v:
+                return "ja" if v.lower().startswith("ja") else "en"
     except Exception:
-        return "ja"
+        pass
+    return "en"
 
 
 if settings.get("ui_lang") not in ("ja", "en"):
@@ -954,12 +964,9 @@ def render_wav_bytes(remix_obj, from_beat, lead_sec=0.0, metronome=False):
     return bio.getvalue()
 
 
-# 試聴キャッシュはmacOSの作法どおり ~/Library/Caches に置く
-# (消えても作り直せるデータなので、OSが容量不足のときに整理してくれる場所)
-if sys.platform == "darwin":
-    PREVIEW_DIR = os.path.expanduser("~/Library/Caches/RemixVoice/previews")
-else:
-    PREVIEW_DIR = os.path.expanduser("~/.rhre3/remixvoice_cache/previews")
+# 試聴キャッシュは消えても作り直せるので、OSのキャッシュの場所に置く
+# (Mac は ~/Library/Caches。容量不足のときにOSが整理してくれる)
+PREVIEW_DIR = os.path.join(rv.app_cache_dir("RemixVoice"), "previews")
 os.makedirs(PREVIEW_DIR, exist_ok=True)
 # 試聴キャッシュのディスク上限。超えたら古いものから消す(放っておくと際限なく増えるため)
 PREVIEW_LIMIT_BYTES = 1024 * 1024 * 1024      # 1GB
@@ -2231,7 +2238,7 @@ def main():
         except OSError:
             continue
     if server is None:
-        print("エラー: 空きポートが見つかりません。Macを再起動してから試してください。")
+        print("エラー: 空きポートが見つかりません。パソコンを再起動してから試してください。")
         return
     url = f"http://127.0.0.1:{port}/"
     if APP_MODE:
@@ -2244,7 +2251,7 @@ def main():
             clear_state()
             os._exit(0)
 
-        for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        for _sig in [getattr(signal, n) for n in ("SIGTERM", "SIGINT", "SIGHUP") if hasattr(signal, n)]:
             try:
                 signal.signal(_sig, _bye)
             except (ValueError, OSError):

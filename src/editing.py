@@ -12,7 +12,7 @@ import uuid as uuidlib
 
 import numpy as np
 
-from remixvoice import RemixEntity, SAMPLE_RATE, default_duration
+from remixvoice import RemixEntity, SAMPLE_RATE, default_duration, app_data_dir
 
 KNOWN_ENTITY_KEYS = {"type", "beat", "track", "width", "height", "datamodel", "semitone", "volume", "stopAtEnd"}
 
@@ -108,12 +108,14 @@ def place_nodes(remix, db, nodes, beat, prefer_track=None):
 
 
 # ---------------------------------------------------------------- カスタムパターン
-OWN_PATTERN_DIR = os.path.expanduser("~/Library/Application Support/RemixVoice/storedPatterns")
+OWN_PATTERN_DIR = os.path.join(app_data_dir("RemixVoice"), "storedPatterns")
 PATTERN_SOURCES = [
     ("own", OWN_PATTERN_DIR, "RemixVoice"),
     ("rhrefresh", os.path.expanduser("~/.rhrefresh/storedPatterns"), "RHREfresh"),
-    # RHREfresh 4.0.1 からの Mac での置き場所
+    # RHREfresh 4.0.1 からの置き場所(Mac、Windows、Linux)
     ("rhrefresh4", os.path.expanduser("~/Library/Application Support/RHREfresh/storedPatterns"), "RHREfresh"),
+    ("rhrefresh4w", os.path.expanduser("~/AppData/Roaming/RHREfresh/storedPatterns"), "RHREfresh"),
+    ("rhrefresh4l", os.path.expanduser("~/.config/RHREfresh/storedPatterns"), "RHREfresh"),
     ("rhre3", os.path.expanduser("~/.rhre3/storedPatterns"), "RHRE"),
 ]
 STORED_GAME_ID = "__stored__"
