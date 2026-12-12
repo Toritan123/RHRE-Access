@@ -1321,20 +1321,6 @@ class Handler(BaseHTTPRequestHandler):
             request_warm([o["_fullId"] for o in objs], float(q.get("beat", 0)))
             self._json({"objects": [obj_info(o) for o in objs]})
 
-        elif path == "/api/search_objects":
-            include_cues = q.get("cues") == "1"
-            found = db.search(q.get("q", ""), limit=100)
-            if not include_cues:
-                pats = [o for o in found if o["type"] != "cue"]
-                found = pats if pats else found
-            out = []
-            for o in found[:50]:
-                info = obj_info(o)
-                info["name"] = display_game_name(db.games.get(o["_game"], {"id": o["_game"]})) + " の " + info["name"]
-                out.append(info)
-            request_warm([o["_fullId"] for o in found[:50]], float(q.get("beat", 0)))
-            self._json({"objects": out})
-
         elif path == "/api/place" and q.get("id", "").startswith("stored:"):
             p = editing.get_pattern(db, q.get("id", ""))
             if p is None:
@@ -1893,7 +1879,7 @@ class Handler(BaseHTTPRequestHandler):
 
         elif path == "/api/object_langs":
             # いま選んでいるパターン(オブジェクト)を基準に、その言語版一覧を返す。
-            # ゲーム一覧のカーソルではなくパターン自身を見るので、検索中でも正しく効く。
+            # ゲーム一覧のカーソルではなくパターン自身を見る。
             oid = q.get("id", "")
             obj = db.resolve(oid)
             if obj is None:
@@ -1943,7 +1929,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"message": f"もう{BRANCH_JA[branch]}を使っています"})
             elif not branch_ready(branch):
                 self._json({"message": f"{BRANCH_JA[branch]}はまだ取得していません。"
-                                       "「選んだほうを最新にする」で取得してください", "need_download": True})
+                                       "「最新にする」で取得してください", "need_download": True})
             else:
                 rv.set_sfx_root(rv.sfx_root_for(branch))
                 save_branch(branch)

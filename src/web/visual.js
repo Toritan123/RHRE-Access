@@ -364,7 +364,7 @@ function renderPicker(force) {
       nm.className = 'v-gname'; nm.textContent = g.name; nm.title = g.name + '(' + g.series + ')';
       row.appendChild(nm);
       row.onclick = async () => {
-        searchMode = false; gameIndex = i; objIndex = 0;
+        gameIndex = i; objIndex = 0;
         await reloadObjects(); renderPicker(true);
       };
       gamesBox.appendChild(row);
@@ -375,7 +375,7 @@ function renderPicker(force) {
   }
   if (force || V.lastObjects !== objects || V.lastObjIndex !== objIndex) {
     const g = games[gameIndex];
-    q('.v-objhead').textContent = searchMode ? '検索結果' : (g ? g.name : '');
+    q('.v-objhead').textContent = g ? g.name : '';
     objBox.innerHTML = '';
     if (!objects.length) {
       const d = document.createElement('div'); d.className = 'v-okind'; d.style.padding = '8px';

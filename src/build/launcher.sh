@@ -36,7 +36,7 @@ open_url() { [ "$REMIXVOICE_QUIET" = "1" ] && echo "URL: $1" || /usr/bin/open "$
 # ---------- すでに動いていれば、それを表に出すだけ
 if URL="$(server_alive)"; then
   open_url "$URL"
-  [ -n "$OPENFILE" ] && say_dialog "RemixVoiceはすでに開いています。$(basename "$OPENFILE") を開くには、編集中のリミックスを保存してから、画面の「リミックスファイルを開く」で選んでください。" 0
+  [ -n "$OPENFILE" ] && say_dialog "RemixVoiceはすでに開いています。$(basename "$OPENFILE") を開くには、編集中のリミックスを保存してから、画面の「開く」で選んでください。" 0
   exit 0
 fi
 

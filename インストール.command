@@ -31,9 +31,6 @@ cp -R "$APP" "$DEST/"
 echo "セキュリティの印を外しています..."
 xattr -dr com.apple.quarantine "$DEST/$APP" 2>/dev/null || true
 
-echo "使い方の説明をコピーしています..."
-cp -f "RemixVoiceの使い方.txt" "はじめにお読みください.txt" "$DEST/" 2>/dev/null || true
-
 echo
 echo "できました。$DEST に RemixVoice が入りました。"
 echo "Launchpad や Spotlight から「RemixVoice」で開けます。"
