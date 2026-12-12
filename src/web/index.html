@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>RemixVoice - リズム天国リミックスエディタ</title>
+<title>RHRE Access - リズム天国リミックスエディタ</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 body { font-family: -apple-system, sans-serif; max-width: 50em; margin: 1em auto; padding: 0 1em; font-size: 1.05em; }
@@ -17,7 +17,7 @@ button { font-size: 1em; }
 <link rel="stylesheet" href="/web/visual.css">
 </head>
 <body>
-<h1>RemixVoice</h1>
+<h1>RHRE Access</h1>
 <div id="srmsg" role="status" aria-live="assertive"></div>
 <p id="startupNotice" role="status"></p>
 
@@ -998,7 +998,7 @@ async function setSubtitleText() {
 }
 
 async function savePatternFromForm() {
-  const V = window.RemixVoiceVisual;
+  const V = window.RhreAccessVisual;
   const uids = V ? [...V.selUids] : [];
   if (!uids.length && selEntity >= 0 && entities[selEntity]) uids.push(entities[selEntity].uid);
   if (!uids.length) { ann(T('パターンにするエンティティが選ばれていません。編集エリアでKキーを使って選んでください')); return; }

@@ -1,9 +1,9 @@
 # 組み立てたアプリと配布用zip(GitHubのReleasesに添付するので履歴には入れない)
-RemixVoice.app/
+RHRE Access.app/
 release/
 # Python・macOSのゴミ
 __pycache__/
 *.pyc
 *.pid
 .DS_Store
-remixvoice_settings.json
+settings_dev.json

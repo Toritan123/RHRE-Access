@@ -1,4 +1,4 @@
-// RemixVoice 見える画面(晴眼者向け)
+// RHRE Access 見える画面(晴眼者向け)
 //
 // タイムラインとパターン一覧をマウスで操作できるようにする。読み上げ用の画面(index.html の
 // 編集エリアとフォーム)はそのまま使い、この画面は aria-hidden でVoiceOverからは隠す。
@@ -29,7 +29,7 @@ const V = {
   lastGameIndex: -1, lastObjects: null, lastObjIndex: -1,
   icons: {},
 };
-window.RemixVoiceVisual = V;
+window.RhreAccessVisual = V;
 
 // ------------------------------------------------ 画面を作る
 const root = document.createElement('div');
@@ -260,7 +260,7 @@ async function copySelection(cut) {
   }
 }
 async function pasteAt(beat, text, askClipboard) {
-  // RemixVoiceの中でコピーしたものを優先。ボタンから貼るときだけ、ほかのアプリのコピーも読みに行く
+  // RHRE Accessの中でコピーしたものを優先。ボタンから貼るときだけ、ほかのアプリのコピーも読みに行く
   // (キー操作の貼り付けは paste イベントで中身が届くので、許可の確認を出さずに済む)
   let data = text || '';
   if (!data && askClipboard && !V.clip) { try { data = await navigator.clipboard.readText(); } catch (e) {} }

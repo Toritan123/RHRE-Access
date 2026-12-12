@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-RemixVoice GUI v2 - RHREに近い操作感のキーボード編集画面
+RHRE Access GUI v2 - RHREに近い操作感のキーボード編集画面
 - 矢印キーでパターン選択(フォーカスしただけで自動試聴)
 - パターン(複数音のまとまり)を優先表示
 - 読み上げはVoiceOver自身が行うので、VoiceOverの速度設定がそのまま反映されます
@@ -26,8 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 import editing
-import remixvoice as rv
-from remixvoice import (FFMPEG, HAS_FFMPEG, RHRE_MUSIC_EXTS, SfxDatabase, Remix, AudioEngine, TempoChange,
+import engine as rv
+from engine import (FFMPEG, HAS_FFMPEG, RHRE_MUSIC_EXTS, SfxDatabase, Remix, AudioEngine, TempoChange,
                         default_duration, normalize, detect_leading_silence, detect_bpm,
                         SAMPLE_RATE, SERIES_JA)
 
@@ -49,12 +49,13 @@ music_analysis = {"silence": 0.0, "bpm": None, "conf": 0.0}
 
 # アプリ(.app)として起動したときは、画面を閉じたらサーバーも自動で終わる。
 # 起動しっぱなしのプロセスが溜まってMacが熱くなるのを構造的に防ぐため。
-APP_MODE = os.environ.get("REMIXVOICE_APP") == "1"
+APP_MODE = os.environ.get("RHRE_ACCESS_APP") == "1"
 # アプリとして動くときの状態ファイル。ランチャーはこれを見て
 # 「もう動いているか」「どのURLか」を判断する(ログを読み取るより確実)
-SUPPORT_DIR = rv.app_data_dir("RemixVoice")
+rv.move_old_app_dirs()
+SUPPORT_DIR = rv.app_data_dir("RHRE Access")
 URL_FILE = os.path.join(SUPPORT_DIR, "url.txt")
-PID_FILE = os.path.join(SUPPORT_DIR, "remixvoice.pid")
+PID_FILE = os.path.join(SUPPORT_DIR, "server.pid")
 
 
 def write_state(url):
@@ -252,7 +253,7 @@ def download_database(branch="master"):
     import shutil as _sh
     import zipfile
     import urllib.request
-    from remixvoice import SFX_REPO
+    from engine import SFX_REPO
     branch = branch if branch in rv.SFX_BRANCHES else "master"
     target = rv.sfx_root_for(branch)        # 例: ~/.rhre3/sfx/master、~/.rhre3/sfx/dev
     parent = os.path.dirname(target)        # 例: ~/.rhre3/sfx
@@ -335,7 +336,7 @@ def download_database(branch="master"):
         _db_set("error", 0, T("ダウンロードに失敗しました"), str(e))
 
 
-APP_NAME = "RemixVoice"
+APP_NAME = "RHRE Access"
 APP_VERSION = "1.1"
 APP_DESC = "リズム天国のリミックスを、キーボードと読み上げだけで作るエディタ"
 
@@ -384,7 +385,7 @@ def order_index(g):
         return len(lst) + 500
 
 
-SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "remixvoice_settings.json")
+SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings_dev.json")
 if APP_MODE:
     # アプリ版では設定をアプリの外に置く。アプリの中に書くと署名が壊れ(macOSが起動を
     # 止めることがある)、アプリを入れ替えるたびに設定が消えてしまうため。
@@ -741,7 +742,7 @@ def same_object_in(game, obj):
 
 
 def game_objects(game, include_cues=False):
-    # 画像エンティティは画像ファイルが要るので、RemixVoiceからは置かない(読み込んだものは残る)
+    # 画像エンティティは画像ファイルが要るので、RHRE Accessからは置かない(読み込んだものは残る)
     objs = [o for o in game["objects"] if o["type"] not in ("musicDistortEntity", "textureEntity")]
     patterns = [o for o in objs if o["type"] != "cue"]
     if include_cues or not patterns:
@@ -821,7 +822,7 @@ def fixed_widths_note():
         return ""
     remix.dirty = True
     bump_version()          # 自動保存にも直した長さを残す
-    return T("。{0}個のパターンの長さが以前のRemixVoiceの計算違いで違う長さで保存されていたので、"
+    return T("。{0}個のパターンの長さが以前の版の計算違いで違う長さで保存されていたので、"
              "RHREと同じ長さに直しました。保存し直すとRHREでも正しい速さで鳴ります", n)
 
 
@@ -966,7 +967,7 @@ def render_wav_bytes(remix_obj, from_beat, lead_sec=0.0, metronome=False):
 
 # 試聴キャッシュは消えても作り直せるので、OSのキャッシュの場所に置く
 # (Mac は ~/Library/Caches。容量不足のときにOSが整理してくれる)
-PREVIEW_DIR = os.path.join(rv.app_cache_dir("RemixVoice"), "previews")
+PREVIEW_DIR = os.path.join(rv.app_cache_dir("RHRE Access"), "previews")
 os.makedirs(PREVIEW_DIR, exist_ok=True)
 # 試聴キャッシュのディスク上限。超えたら古いものから消す(放っておくと際限なく増えるため)
 PREVIEW_LIMIT_BYTES = 1024 * 1024 * 1024      # 1GB
@@ -1685,12 +1686,12 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/pattern_delete":
             ok = editing.delete_pattern(db, q.get("id", ""))
             self._json({"message": T("保存したパターンを削除しました") if ok
-                        else T("削除できるのはRemixVoiceで保存したパターンだけです")})
+                        else T("削除できるのはRHRE Accessで保存したパターンだけです")})
 
         elif path == "/api/pattern_rename":
             ok = editing.rename_pattern(db, q.get("id", ""), q.get("name", ""))
             self._json({"message": T("名前を変えました") if ok
-                        else T("名前を変えられるのはRemixVoiceで保存したパターンだけです")})
+                        else T("名前を変えられるのはRHRE Accessで保存したパターンだけです")})
 
         elif path == "/api/undo":
             if not undo_stack:
@@ -2188,11 +2189,11 @@ def main():
     # ダウンロードフォルダなどに置かれていると権限の確認が出て止まってしまうため。
     if not APP_MODE:
         try:
-            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "remixvoice.pid"), "a") as f:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "server.pid"), "a") as f:
                 f.write(str(os.getpid()) + "\n")
         except OSError:
             pass
-    print("RemixVoice GUI を起動しています。データベース読み込み中...")
+    print("RHRE Access GUI を起動しています。データベース読み込み中...")
     # 開発版(dev)を使うことにしていて、取得済みならそちらを読む
     if saved_branch() == "dev" and branch_ready("dev"):
         rv.set_sfx_root(rv.sfx_root_for("dev"))
@@ -2211,7 +2212,7 @@ def main():
     audio.normalize = settings.get("volume_normalize", True)
     remix = Remix(db)
     # .rhre3 をダブルクリックして起動されたときは、そのファイルを開いた状態で始める
-    opening = os.environ.get("REMIXVOICE_OPEN", "")
+    opening = os.environ.get("RHRE_ACCESS_OPEN", "")
     if opening and os.path.exists(opening):
         try:
             remix.load(opening)
@@ -2258,7 +2259,7 @@ def main():
                 pass
         threading.Thread(target=watchdog, daemon=True).start()
     if APP_MODE:
-        print(f"ブラウザで {url} を開きます。画面を閉じるとRemixVoiceも終了します。")
+        print(f"ブラウザで {url} を開きます。画面を閉じるとRHRE Accessも終了します。")
     else:
         print(f"ブラウザで {url} を開きます。このウインドウは閉じずにそのままにしてください。")
     if "--no-browser" not in sys.argv:

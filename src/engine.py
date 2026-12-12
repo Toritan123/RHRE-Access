@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-RemixVoice の効果音データベースと、音を作るエンジン。
+RHRE Access の効果音データベースと、音を作るエンジン。
 RHREの効果音データベース(~/.rhre3/sfx/master)とファイル形式(.rhre3)に互換。
 macOS・Windows・Linux で動く。依存: numpy、soundfile(ffmpegは任意)
 """
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 try:
     import numpy as np
 except ImportError:
-    print("numpyがありません。RemixVoiceの起動用ファイルから起動してください。 / numpy is missing. Start RemixVoice with its launcher.")
+    print("numpyがありません。RHRE Accessの起動用ファイルから起動してください。 / numpy is missing. Start RHRE Access with its launcher.")
     sys.exit(1)
 
 try:
@@ -48,7 +48,33 @@ def app_cache_dir(name):
     return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), name)
 
 
-# RHRE本家・RemixVoiceの置き場所 ~/.rhre3 と、
+def move_old_app_dirs():
+    """以前の名前(RemixVoice)のデータとキャッシュを、新しい名前の場所へ移す。
+    以前の RemixVoice がまだ動いているときは、何もしない。"""
+    import urllib.request
+    for new, old in ((app_data_dir("RHRE Access"), app_data_dir("RemixVoice")),
+                     (app_cache_dir("RHRE Access"), app_cache_dir("RemixVoice"))):
+        if not os.path.isdir(old) or os.path.exists(new):
+            continue
+        try:
+            with open(os.path.join(old, "url.txt"), encoding="utf-8") as f:
+                urllib.request.urlopen(f.read().strip(), timeout=3).close()
+            return      # まだ動いている
+        except Exception:
+            pass
+        try:
+            os.makedirs(os.path.dirname(new), exist_ok=True)
+            os.rename(old, new)
+            for name in ("url.txt", "remixvoice.pid"):
+                try:
+                    os.remove(os.path.join(new, name))
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+
+# RHRE本家・RHRE Accessの置き場所 ~/.rhre3 と、
 # RHREfresh(旧RHRE Advance)の置き場所 ~/.rhrefresh(Linuxは ~/.config/RHREfresh)。
 # RHREfresh 4.0.1 からは Mac では ~/Library/Application Support/RHREfresh、
 # Windows では ~/AppData/Roaming/RHREfresh に移った。
@@ -77,7 +103,7 @@ def _pick_sfx_root():
 SFX_ROOT = _pick_sfx_root()
 GAMES_DIR = os.path.join(SFX_ROOT, "games")
 # ブランチごとの置き場所の親(例: ~/.rhre3/sfx)。RHREfresh 4.0.1 のデータベースを借りているときは
-# そこにブランチのフォルダを作らず、RemixVoiceが取得するぶんは ~/.rhre3/sfx に入れる
+# そこにブランチのフォルダを作らず、RHRE Accessが取得するぶんは ~/.rhre3/sfx に入れる
 SFX_PARENT = (os.path.dirname(SFX_ROOT) if os.path.basename(SFX_ROOT) in ("master", "dev")
               else os.path.join(RHRE_HOMES[0], "sfx"))
 # 取得元のブランチ。master は安定版で、RHRE本体(読み上げ版)も同じ場所を使う。
@@ -433,7 +459,7 @@ def _next_uid():
 
 # RHRE本家・RHREfreshが読める音楽の形式。これ以外(m4a、flac、opusなど)を
 # そのまま .rhre3 に入れると、RHRE側は「リミックスファイルが壊れています」と言って開けない。
-# RemixVoice自身はffmpegで何でも読めるので、保存するときだけ変換する。
+# RHRE Access自身はffmpegで何でも読めるので、保存するときだけ変換する。
 RHRE_MUSIC_EXTS = (".mp3", ".ogg", ".wav")
 
 
@@ -483,7 +509,7 @@ class RemixEntity:
     semitone: int = 0
     volume: int = 100
     stop_at_end: bool = False  # 終わりで音を止める(RHREのstopAtEnd)
-    # RemixVoiceが使わない項目(字幕の文字、画像、プレイアロングの設定など)。保存時にそのまま書き戻す
+    # RHRE Accessが使わない項目(字幕の文字、画像、プレイアロングの設定など)。保存時にそのまま書き戻す
     extra: dict = field(default_factory=dict)
     # ランダムキューの抽選を配置ごとに固定するためのシード(保存はしない)
     uid: int = field(default_factory=_next_uid)
@@ -495,7 +521,7 @@ class Remix:
         self.entities = []
         self.tempo = TempoMap()
         self.music_volumes = []  # [{beat, width, volume}] 音楽ファイル用
-        self.sfx_volumes = []    # [{beat, volume}] 効果音全体用(RemixVoice独自)
+        self.sfx_volumes = []    # [{beat, volume}] 効果音全体用(RHRE Access独自)
         self.playback_start = 0.0
         self.music_start_sec = 0.0   # タイムライン上で音楽が鳴り始める秒(拍指定でもここに入る)
         self.music_trim_sec = 0.0    # 音楽ファイルの先頭を読み飛ばす秒(無音カット)
@@ -506,7 +532,7 @@ class Remix:
         self.dirty = False
         # 拍子 [{beat, divisions, beatUnit, measure}]。RHREと同じ形で持つ
         self.time_signatures = []
-        # RemixVoiceが使わないファイル全体の項目と、zipの中のその他のファイル(画像など)。そのまま書き戻す
+        # RHRE Accessが使わないファイル全体の項目と、zipの中のその他のファイル(画像など)。そのまま書き戻す
         self.extra_tree = {}
         self.extra_files = {}
 
@@ -609,7 +635,7 @@ class Remix:
         self.music_start_sec = tree.get("musicStartSec", 0.0)
         self.music_trim_sec = 0.0
         if "remixVoiceMusicStart" in tree:
-            # RemixVoiceで保存したファイルは「開始位置」と「無音カット」を分けて復元する
+            # RHRE Accessで保存したファイルは「開始位置」と「無音カット」を分けて復元する
             self.music_start_sec = tree.get("remixVoiceMusicStart", 0.0)
             self.music_trim_sec = tree.get("remixVoiceMusicTrim", 0.0)
         self.track_count = tree.get("trackCount", 5)
@@ -634,7 +660,7 @@ class Remix:
                 extra={k: v for k, v in node.items() if k not in self.KNOWN_ENTITY_KEYS}))
         self.entities.sort(key=lambda x: (x.beat, x.track))
         # 伸縮できないパターン・ランダムキューは、RHREでは長さを変えられない。本来の長さと
-        # 違うのは、以前のRemixVoiceの計算違いで保存されたもの(RHREで中身が押し縮められて
+        # 違うのは、以前の版の計算違いで保存されたもの(RHREで中身が押し縮められて
         # 速く鳴る)なので、本来の長さに直しておく。保存し直せばRHREでも正しく鳴る。
         self.fixed_widths = 0
         for e in self.entities:
@@ -714,7 +740,7 @@ class AudioEngine:
         # (個数だけだと長い曲が混ざったときに何GBにもなるため)
         self.cache_limit = 384 * 1024 * 1024   # 384MB
         self.play_proc = None
-        self.tmpdir = tempfile.mkdtemp(prefix="remixvoice_")
+        self.tmpdir = tempfile.mkdtemp(prefix="rhre_access_")
         self._pad_sec = 0.0   # 先頭マージン(earliness等で音が拍0より前に出ても切れないように)
         self.normalize = True  # GBA(リズム天国)のゲームは音が小さめなので持ち上げる
         self.gba_boost = 1.6   # GBAゲームの音量倍率(大きくするともっと上がる)
@@ -1049,7 +1075,7 @@ class AudioEngine:
         """RHREfresh(旧RHRE Advance)の音程ランダム化。
         キューに randomPitchLowCents / randomPitchHighCents があれば、
         その範囲(両端を含む)から整数のセントを選ぶ。1セント=半音の100分の1。
-        RHREfreshは再生のたびに選び直すが、RemixVoiceでは配置ごとに固定する
+        RHREfreshは再生のたびに選び直すが、RHRE Accessでは配置ごとに固定する
         (試聴や再生のたびに音が変わると、どれが正しいのか分からなくなるため)。
         乱数の流れ(rng)は使わず、エンティティと拍と音からハッシュで決める。
         こうすると既存のランダムキューの抽選結果が一切変わらない。"""
@@ -1543,7 +1569,7 @@ def parse_num(s):
 
 class App:
     def __init__(self):
-        print("RemixVoice を起動しています。効果音データベースを読み込み中...")
+        print("RHRE Access を起動しています。効果音データベースを読み込み中...")
         self.db = SfxDatabase()
         n = self.db.load()
         self.audio = AudioEngine(self.db)
@@ -1919,7 +1945,7 @@ class App:
                 print("わからないコマンドです。「ヘルプ」で一覧を読み上げます。")
         self.audio.stop()
         shutil.rmtree(self.audio.tmpdir, ignore_errors=True)
-        print("RemixVoiceを終了しました。")
+        print("RHRE Accessを終了しました。")
 
 
 if __name__ == "__main__":

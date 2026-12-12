@@ -1,7 +1,7 @@
--- RemixVoice ランチャー
+-- RHRE Access ランチャー
 -- ダブルクリック起動と、.rhre3 / .rhref ファイルを開く操作の両方を受け取る。
 --
--- このアプリは RemixVoice(サーバー)が動いているあいだ開いたままにする(stay-open)。
+-- このアプリは RHRE Access(サーバー)が動いているあいだ開いたままにする(stay-open)。
 -- 以前は起動の合図を出したらすぐ終わっていたが、macOS は終わったアプリが起動した処理を
 -- 約1秒後に止めにいく(loginwindow の quitOrKillSubordinateProcesses)。そのせいで
 -- サーバーが起動の途中で黙って止められ、ブラウザの画面が開かなくなっていた。
@@ -31,7 +31,7 @@ end reopen
 on launchWith(filePath)
 	set myPath to POSIX path of (path to me)
 	set launcherPath to myPath & "Contents/Resources/launcher.sh"
-	set pidFile to (POSIX path of (path to home folder)) & "Library/Application Support/RemixVoice/remixvoice.pid"
+	set pidFile to (POSIX path of (path to home folder)) & "Library/Application Support/RHRE Access/server.pid"
 	set startedAt to current date
 	if filePath is "" then
 		do shell script quoted form of launcherPath & " >/dev/null 2>&1 &"

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""RemixVoice を Windows・Linux で起動する(Mac はアプリ版を使う)。
+"""RHRE Access を Windows・Linux で起動する(Mac はアプリ版を使う)。
 
 初回は必要な部品(numpy、soundfile、Pillow)を専用の場所に入れてから起動する。
 すでに動いていれば、その画面をブラウザで開くだけにする。
-使い方: python3 start_remixvoice.py [開く.rhre3]
+使い方: python3 start.py [開く.rhre3]
 """
 import json
 import os
@@ -21,10 +21,10 @@ NEEDED = ["numpy", "soundfile", "Pillow"]
 
 def data_dir():
     if sys.platform == "darwin":
-        return os.path.expanduser("~/Library/Application Support/RemixVoice")
+        return os.path.expanduser("~/Library/Application Support/RHRE Access")
     if os.name == "nt":
-        return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/AppData/Roaming"), "RemixVoice")
-    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "RemixVoice")
+        return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/AppData/Roaming"), "RHRE Access")
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "RHRE Access")
 
 
 SUPPORT = data_dir()
@@ -92,8 +92,8 @@ def has_parts(py):
 def setup():
     if os.path.exists(VPY) and has_parts(VPY):
         return
-    say("RemixVoiceの初回準備をします。必要な部品をインターネットから取ってきます。1分から3分ほどかかります。",
-        "Getting RemixVoice ready for the first time. It downloads the parts it needs; this takes 1 to 3 minutes.")
+    say("RHRE Accessの初回準備をします。必要な部品をインターネットから取ってきます。1分から3分ほどかかります。",
+        "Getting RHRE Access ready for the first time. It downloads the parts it needs; this takes 1 to 3 minutes.")
     os.makedirs(SUPPORT, exist_ok=True)
     with open(LOG, "a", encoding="utf-8") as log:
         log.write("=== setup %s ===\n" % time.ctime())
@@ -107,10 +107,10 @@ def setup():
     if not (ok and os.path.exists(VPY) and has_parts(VPY)):
         if not os.path.exists(VPY) and sys.platform.startswith("linux"):
             say("準備に失敗しました。Pythonのvenvが入っていないかもしれません。Debian・Ubuntuなら次を実行してから、もう一度起動してください。\n    sudo apt install python3-venv",
-                "Setup failed. Python's venv may be missing. On Debian or Ubuntu run the following, then start RemixVoice again.\n    sudo apt install python3-venv")
+                "Setup failed. Python's venv may be missing. On Debian or Ubuntu run the following, then start RHRE Access again.\n    sudo apt install python3-venv")
         else:
             say("準備に失敗しました。インターネットにつながっているか確かめて、もう一度起動してください。",
-                "Setup failed. Check your internet connection and start RemixVoice again.")
+                "Setup failed. Check your internet connection and start RHRE Access again.")
         say("詳しい記録: " + LOG, "Log: " + LOG)
         finish(1)
     say("準備ができました。", "Ready.")
@@ -118,27 +118,27 @@ def setup():
 
 def main():
     if sys.version_info < (3, 8):
-        say("RemixVoiceにはPython 3.8以降が必要です。", "RemixVoice needs Python 3.8 or later.")
+        say("RHRE AccessにはPython 3.8以降が必要です。", "RHRE Access needs Python 3.8 or later.")
         finish(1)
     url = running_url()
     if url:
         webbrowser.open(url)
         return
     setup()
-    env = dict(os.environ, REMIXVOICE_APP="1", PYTHONUNBUFFERED="1")
+    env = dict(os.environ, RHRE_ACCESS_APP="1", PYTHONUNBUFFERED="1")
     if len(sys.argv) > 1:
-        env["REMIXVOICE_OPEN"] = os.path.abspath(sys.argv[1])
+        env["RHRE_ACCESS_OPEN"] = os.path.abspath(sys.argv[1])
     try:
         os.remove(URL_FILE)
     except OSError:
         pass
-    say("RemixVoiceを起動しています…", "Starting RemixVoice…")
+    say("RHRE Accessを起動しています…", "Starting RHRE Access…")
     log = open(LOG, "a", encoding="utf-8")
     log.write("=== start %s ===\n" % time.ctime())
     log.flush()
     kw = {}
     if os.name == "nt":
-        # このウインドウを閉じてもRemixVoiceは動き続ける(画面を閉じると自分で終わる)
+        # このウインドウを閉じてもRHRE Accessは動き続ける(画面を閉じると自分で終わる)
         kw["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_GROUP | NO_WINDOW
     else:
         kw["start_new_session"] = True
@@ -152,7 +152,7 @@ def main():
             return
         time.sleep(0.5)
     say("起動に時間がかかりすぎました。もう一度起動してください。記録: " + LOG,
-        "RemixVoice took too long to start. Please start it again. Log: " + LOG)
+        "RHRE Access took too long to start. Please start it again. Log: " + LOG)
     finish(1)
 
 

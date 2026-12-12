@@ -1,37 +1,37 @@
 #!/bin/bash
-# RemixVoice.app を組み立てる。src/ の中身を入れ替えたら、これを実行してください。
+# RHRE Access.app を組み立てる。src/ の中身を入れ替えたら、これを実行してください。
 #   使い方:  bash src/build/build_app.sh
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"      # src/build
 SRC="$(dirname "$HERE")"                    # src
-DIST="$(dirname "$SRC")"                    # RemixVoice-dist
+DIST="$(dirname "$SRC")"                    # RHRE Access-dist
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-osacompile -s -o "$WORK/RemixVoice.app" "$HERE/main.applescript" >/dev/null   # -s: 開いたままにする(stay-open)
-APP="$WORK/RemixVoice.app"
+osacompile -s -o "$WORK/RHRE Access.app" "$HERE/main.applescript" >/dev/null   # -s: 開いたままにする(stay-open)
+APP="$WORK/RHRE Access.app"
 mkdir -p "$APP/Contents/Resources/app"
-cp "$SRC/server.py" "$SRC/remixvoice.py" "$SRC/editing.py" "$SRC/game_names_ja.json" "$SRC/game_order.json" "$SRC/i18n_en.json" \
-   "$SRC/RemixVoiceの使い方.txt" "$APP/Contents/Resources/app/"
+cp "$SRC/server.py" "$SRC/engine.py" "$SRC/editing.py" "$SRC/game_names_ja.json" "$SRC/game_order.json" "$SRC/i18n_en.json" \
+   "$SRC/RHRE Accessの使い方.txt" "$APP/Contents/Resources/app/"
 cp -R "$SRC/web" "$APP/Contents/Resources/app/web"
 cp "$HERE/launcher.sh" "$APP/Contents/Resources/launcher.sh"
 chmod +x "$APP/Contents/Resources/launcher.sh"
-cp "$HERE/RemixVoice.icns" "$APP/Contents/Resources/droplet.icns"
+cp "$HERE/app.icns" "$APP/Contents/Resources/droplet.icns"
 
 PL="$APP/Contents/Info.plist"
 PB=/usr/libexec/PlistBuddy
 setk() { $PB -c "Add :$1 string $2" "$PL" 2>/dev/null || $PB -c "Set :$1 $2" "$PL"; }
-$PB -c "Set :CFBundleName RemixVoice" "$PL"
-setk CFBundleDisplayName RemixVoice
-setk CFBundleIdentifier jp.remixvoice.app
+$PB -c "Set :CFBundleName 'RHRE Access'" "$PL"
+setk CFBundleDisplayName "'RHRE Access'"
+setk CFBundleIdentifier io.github.toritan123.rhre-access
 setk CFBundleShortVersionString "$(grep -o 'APP_VERSION = "[^"]*"' "$SRC/server.py" | cut -d'"' -f2)"
 setk CFBundleVersion "$(grep -o 'APP_VERSION = "[^"]*"' "$SRC/server.py" | cut -d'"' -f2)"
 setk LSMinimumSystemVersion 11.0
-setk NSHumanReadableCopyright "'RemixVoice — GNU GPL v3'"
-setk NSAppleEventsUsageDescription "'RemixVoiceが編集画面をブラウザで開くために使います。'"
+setk NSHumanReadableCopyright "'RHRE Access — GNU GPL v3'"
+setk NSAppleEventsUsageDescription "'RHRE Accessが編集画面をブラウザで開くために使います。'"
 for k in NSDownloadsFolderUsageDescription NSDocumentsFolderUsageDescription \
          NSDesktopFolderUsageDescription NSRemovableVolumesUsageDescription; do
-  setk "$k" "'RemixVoiceがリミックスファイルや音楽ファイルを読み書きするために使います。'"
+  setk "$k" "'RHRE Accessがリミックスファイルや音楽ファイルを読み書きするために使います。'"
 done
 # osacompile の雛形に入っている、関係のない権限の説明を消す
 for k in NSContactsUsageDescription NSRemindersUsageDescription NSPhotoLibraryUsageDescription \
@@ -58,6 +58,6 @@ find "$APP" \( -name "__pycache__" -o -name "*.pid" -o -name ".DS_Store" \) -exe
 codesign --force --sign - "$APP" >/dev/null 2>&1
 codesign --verify "$APP"
 
-rm -rf "$DIST/RemixVoice.app"
-cp -R "$APP" "$DIST/RemixVoice.app"
-echo "組み立てました: $DIST/RemixVoice.app"
+rm -rf "$DIST/RHRE Access.app"
+cp -R "$APP" "$DIST/RHRE Access.app"
+echo "組み立てました: $DIST/RHRE Access.app"
