@@ -397,7 +397,7 @@ if APP_MODE:
         except OSError:
             pass
 settings = {"metronome": False, "name_lang": "ja", "order_mode": "name", "volume_normalize": True,
-            "auto_select": True, "sfx_lang": "ja"}
+            "auto_select": True, "sfx_lang": "ja", "show_cues": True}
 try:
     with open(SETTINGS_PATH, encoding="utf-8") as _f:
         settings.update(json.load(_f))
@@ -435,7 +435,10 @@ def jp_game_name(en_name):
     if suffix:
         suffix = (suffix.replace("(Megamix)", "(ベスト+)")
                         .replace("(Fever)", "(みんなの)")
-                        .replace("(Remix ", "(リミックス "))
+                        .replace("(Remix ", "(リミックス ")
+                        .replace("(2 Players)", "(2人プレイ)")
+                        .replace("(DS Remixes)", "(DSのリミックス)")
+                        .replace("(Original L/R Balance)", "(元の左右バランス)"))
     return jp + extra + ((" " + suffix) if suffix else "")
 
 
@@ -1292,6 +1295,7 @@ class Handler(BaseHTTPRequestHandler):
                                         if getattr(remix, "file_path", None) else ""),
                         "name_lang": settings.get("name_lang", "ja"),
                         "order_mode": settings.get("order_mode", "name"),
+                        "show_cues": settings.get("show_cues", True),
                         "volume_normalize": settings.get("volume_normalize", True),
                         "auto_select": settings.get("auto_select", True),
                         "sfx_lang": settings.get("sfx_lang", "ja"),
@@ -2016,6 +2020,11 @@ class Handler(BaseHTTPRequestHandler):
             settings["order_mode"] = "play" if mode == "play" else "name"
             save_settings()
             self._json({"message": "ゲームを" + ("登場順" if settings["order_mode"] == "play" else "名前順") + "に並べました"})
+
+        elif path == "/api/show_cues":
+            settings["show_cues"] = q.get("on") == "1"
+            save_settings()
+            self._json({"message": "単音キューも表示します" if settings["show_cues"] else "パターンだけを表示します"})
 
         elif path == "/api/name_lang":
             lang = q.get("lang", "ja")

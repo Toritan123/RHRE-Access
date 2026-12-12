@@ -187,7 +187,7 @@ button { font-size: 1em; }
 <p><label><input type="checkbox" id="volNorm" onchange="toggleVolNorm()"> GBAのゲームの音量を上げる</label></p>
 
 <h3 id="h-list">一覧</h3>
-<p><label><input type="checkbox" id="showCues" onchange="reloadObjects()"> 単音キューも表示する</label></p>
+<p><label><input type="checkbox" id="showCues" checked onchange="toggleShowCues()"> 単音キューも表示する</label></p>
 <p><label><input type="checkbox" id="engNames" onchange="toggleNameLang()"> ゲーム名を英語で表示する</label></p>
 <p><label><input type="checkbox" id="playOrder" onchange="toggleOrder()"> ゲームを登場順(解禁される順)に並べる</label></p>
 <p><label for="sfxLang">効果音の言語</label>
@@ -270,6 +270,7 @@ async function loadGames() {
   games.forEach(g => { g.baseName = g.name; });
   document.getElementById('engNames').checked = (d.name_lang === 'en');
   document.getElementById('playOrder').checked = (d.order_mode === 'play');
+  $('showCues').checked = (d.show_cues !== false);
   document.getElementById('volNorm').checked = (d.volume_normalize !== false);
   autoSelect = (d.auto_select !== false);
   document.getElementById('autoSel').checked = autoSelect;
@@ -294,6 +295,12 @@ async function loadGames() {
       $('startupNotice').textContent = 'お知らせ: ' + d.notes.join(' ');
     }
   }).catch(() => {});
+}
+
+async function toggleShowCues() {
+  const d = await apiJson('/api/show_cues?on=' + ($('showCues').checked ? 1 : 0));
+  await reloadObjects();
+  ann(d.message);
 }
 
 async function reloadObjects() {
