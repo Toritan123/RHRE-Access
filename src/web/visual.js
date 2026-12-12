@@ -246,7 +246,7 @@ async function toggleMetronome(force) {
 }
 async function copySelection(cut) {
   const sel = selectedEntities();
-  if (!sel.length) { say('エンティティが選択されていません'); return; }
+  if (!sel.length) { say(T('エンティティが選択されていません')); return; }
   const d = await origApiJson('/api/copy?uids=' + sel.map(e => e.uid).join(','));
   V.clip = d.data;
   try { await navigator.clipboard.writeText(d.data); } catch (e) {}
@@ -254,7 +254,7 @@ async function copySelection(cut) {
     await origApiJson('/api/delete_many?uids=' + sel.map(e => e.uid).join(','));
     V.selUids.clear(); selEntity = -1;
     await refreshRemix();
-    say(`${sel.length}個を切り取りました`);
+    say(T('{0}個を切り取りました', sel.length));
   } else {
     say(d.message);
   }
@@ -265,7 +265,7 @@ async function pasteAt(beat, text, askClipboard) {
   let data = text || '';
   if (!data && askClipboard && !V.clip) { try { data = await navigator.clipboard.readText(); } catch (e) {} }
   if (!data || !data.trim().startsWith('[')) data = V.clip;
-  if (!data) { say('貼り付けるものがありません。先にコピーしてください'); return; }
+  if (!data) { say(T('貼り付けるものがありません。先にコピーしてください')); return; }
   const d = await origApiJson('/api/paste?beat=' + beat, { method: 'POST', body: data });
   await refreshRemix();
   if (d.uids && d.uids.length) setSelection(d.uids);
@@ -273,15 +273,15 @@ async function pasteAt(beat, text, askClipboard) {
 }
 async function deleteSelection() {
   const sel = selectedEntities();
-  if (!sel.length) { say('エンティティが選択されていません'); return; }
+  if (!sel.length) { say(T('エンティティが選択されていません')); return; }
   await act('/api/delete_many?uids=' + sel.map(e => e.uid).join(','));
   V.selUids.clear(); selEntity = -1;
   await refreshRemix();
 }
 async function saveSelectionAsPattern(nameGiven) {
   const sel = selectedEntities();
-  if (!sel.length) { say('パターンにするエンティティを選んでください'); return; }
-  const name = nameGiven !== undefined ? nameGiven : window.prompt(`選んだ${sel.length}個をパターンとして保存します。名前は?`, '');
+  if (!sel.length) { say(T('パターンにするエンティティを選んでください')); return; }
+  const name = nameGiven !== undefined ? nameGiven : window.prompt(T('選んだ{0}個をパターンとして保存します。名前は?', sel.length), '');
   if (name === null) return;
   await act('/api/pattern_save?uids=' + sel.map(e => e.uid).join(','), { method: 'POST', body: name });
   if (games[gameIndex] && games[gameIndex].stored) { await reloadObjects(); }
@@ -293,7 +293,7 @@ function tapTempo() {
   V.taps.push(now);
   if (V.taps.length > 9) V.taps.shift();
   const b = q('[data-act=tap]');
-  if (V.taps.length < 2) { b.textContent = 'タップ…'; return null; }
+  if (V.taps.length < 2) { b.textContent = T('タップ…'); return null; }
   const n = V.taps.length - 1;
   const bpm = Math.round(60000 / ((V.taps[V.taps.length - 1] - V.taps[0]) / n) * 10) / 10;
   V.tapBpm = bpm;
@@ -302,19 +302,19 @@ function tapTempo() {
   return bpm;
 }
 async function applyTapTempo() {
-  if (!V.tapBpm || V.taps.length < 4) { say('4回以上タップしてからにしてください'); return; }
+  if (!V.tapBpm || V.taps.length < 4) { say(T('4回以上タップしてからにしてください')); return; }
   await act(`/api/tempo?beat=${cursorBeat}&bpm=${V.tapBpm}`);
   await refreshRemix();
 }
 async function editTimeSignature(beat) {
   beat = beat !== undefined ? beat : cursorBeat;
   const cur = measureAt(beat);
-  const text = window.prompt(`拍${beat}からの拍子(例: 4/4、3/4、6/8)。空にするとその拍の拍子を消します`,
+  const text = window.prompt(T('拍{0}からの拍子(例: 4/4、3/4、6/8)。空にするとその拍の拍子を消します', beat),
                              cur ? `${cur.per}/${Math.round(4 / cur.frac)}` : '4/4');
   if (text === null) return;
   if (!text.trim()) { await act('/api/timesig_delete?beat=' + beat); await refreshRemix(); return; }
   const m = text.match(/(\d+)\s*\/\s*(\d+)/);
-  if (!m) { say('「4/4」のように入力してください'); return; }
+  if (!m) { say(T('「4/4」のように入力してください')); return; }
   await act(`/api/timesig?beat=${beat}&divisions=${m[1]}&unit=${m[2]}`);
   await refreshRemix();
 }
@@ -333,7 +333,7 @@ function renderSeries() {
   seriesBox.innerHTML = '';
   for (const n of names) {
     const b = document.createElement('button');
-    b.textContent = n || 'その他';
+    b.textContent = n || T('その他');
     b.classList.toggle('on', V.seriesFilter === n);
     b.onclick = () => { V.seriesFilter = V.seriesFilter === n ? null : n; searchBox.value = ''; renderPicker(true); };
     seriesBox.appendChild(b);
@@ -379,7 +379,7 @@ function renderPicker(force) {
     objBox.innerHTML = '';
     if (!objects.length) {
       const d = document.createElement('div'); d.className = 'v-okind'; d.style.padding = '8px';
-      d.textContent = (g && g.stored) ? 'まだありません。タイムラインで選んで「パターン保存」を押すと、ここに入ります。' : 'パターンがありません';
+      d.textContent = (g && g.stored) ? T('まだありません。タイムラインで選んで「パターン保存」を押すと、ここに入ります。') : T('パターンがありません');
       objBox.appendChild(d);
     }
     objects.forEach((o, i) => {
@@ -388,13 +388,13 @@ function renderPicker(force) {
       row.draggable = true;
       row.innerHTML = '<span class="v-oname"></span><span class="v-okind"></span>';
       row.querySelector('.v-oname').textContent = o.name;
-      row.querySelector('.v-okind').textContent = `${o.kind} ${o.dur}拍`;
-      row.title = 'クリックで試聴、ダブルクリックでカーソル位置に置く。タイムラインへドラッグしても置けます';
+      row.querySelector('.v-okind').textContent = T('{0} {1}拍', o.kind, o.dur);
+      row.title = T('クリックで試聴、ダブルクリックでカーソル位置に置く。タイムラインへドラッグしても置けます');
       if (o.own) {
-        const ren = document.createElement('button'); ren.className = 'v-mini'; ren.textContent = '名前';
-        ren.onclick = async ev => { ev.stopPropagation(); const n = window.prompt('新しい名前', o.name); if (n) { await act('/api/pattern_rename?id=' + encodeURIComponent(o.id) + '&name=' + encodeURIComponent(n)); await reloadObjects(); renderPicker(true); } };
-        const del = document.createElement('button'); del.className = 'v-mini'; del.textContent = '削除';
-        del.onclick = async ev => { ev.stopPropagation(); if (window.confirm(`「${o.name}」を削除しますか?`)) { await act('/api/pattern_delete?id=' + encodeURIComponent(o.id)); await reloadObjects(); renderPicker(true); } };
+        const ren = document.createElement('button'); ren.className = 'v-mini'; ren.textContent = T('名前');
+        ren.onclick = async ev => { ev.stopPropagation(); const n = window.prompt(T('新しい名前'), o.name); if (n) { await act('/api/pattern_rename?id=' + encodeURIComponent(o.id) + '&name=' + encodeURIComponent(n)); await reloadObjects(); renderPicker(true); } };
+        const del = document.createElement('button'); del.className = 'v-mini'; del.textContent = T('削除');
+        del.onclick = async ev => { ev.stopPropagation(); if (window.confirm(T('「{0}」を削除しますか?', o.name))) { await act('/api/pattern_delete?id=' + encodeURIComponent(o.id)); await reloadObjects(); renderPicker(true); } };
         row.appendChild(ren); row.appendChild(del);
       }
       row.onclick = () => { objIndex = i; schedulePreview(); renderPicker(false); };
@@ -528,7 +528,7 @@ function draw() {
     const sx = xOf(beatAtSeconds(start));
     ctx.fillStyle = '#3ddc84'; ctx.fillRect(sx - 1, top, 2, WAVE_H);
     ctx.font = '10px -apple-system, sans-serif'; ctx.fillStyle = '#9fe8c0';
-    ctx.fillText('♪ ' + (V.wave.name || '音楽') + '(ドラッグで位置を合わせる)', Math.max(sx, 0) + 4, top + 8);
+    ctx.fillText('♪ ' + (V.wave.name || T('音楽')) + T('(ドラッグで位置を合わせる)'), Math.max(sx, 0) + 4, top + 8);
   }
 
   // エンティティ
@@ -564,7 +564,7 @@ function draw() {
     ctx.fillText(e.name, tx, y + h / 2 - (e.semitone ? 5 : 0));
     if (e.semitone || e.stop) {
       ctx.font = '10px -apple-system, sans-serif'; ctx.fillStyle = '#d0d4e0';
-      ctx.fillText(`${e.semitone ? (e.semitone > 0 ? '+' : '') + e.semitone + '半音 ' : ''}${e.stop ? '■止' : ''}`, tx, y + h / 2 + 8);
+      ctx.fillText((e.semitone ? T('{0}半音 ', (e.semitone > 0 ? '+' : '') + e.semitone) : '') + (e.stop ? T('■止') : ''), tx, y + h / 2 + 8);
       ctx.font = '12px -apple-system, sans-serif';
     }
     ctx.restore();
@@ -734,14 +734,14 @@ canvas.addEventListener('dblclick', async ev => {
   if (h) {
     V.selUids = new Set([h.e.uid]); selEntity = h.i;
     if (h.e.text) {
-      const cur = (h.e.name.split(': ').slice(1).join(': ') || '').replace('(文字なし)', '');
-      const t = window.prompt('字幕の文字', cur);
+      const cur = (h.e.name.split(': ').slice(1).join(': ') || '').replace(T('(文字なし)'), '');
+      const t = window.prompt(T('字幕の文字'), cur);
       if (t !== null) { await act(`/api/entity_text?uid=${h.e.uid}&text=${encodeURIComponent(t)}`); await refreshRemix(); }
     }
     return;
   }
   const o = objects[objIndex];
-  if (!o) { say('左の一覧でパターンを選んでください'); return; }
+  if (!o) { say(T('左の一覧でパターンを選んでください')); return; }
   const track = Math.floor((p.y - RULER_H - MARK_H - WAVE_H) / TRACK_H);
   await placeAt(o, Math.max(0, snapTo(beatOf(p.x))), track);
 });
@@ -794,23 +794,23 @@ canvas.addEventListener('contextmenu', ev => {
   else if (h) selEntity = h.i;
   const n = selectedEntities().length;
   const items = h ? [
-    [`コピー(${n}個)`, () => copySelection(false)],
-    [`切り取り`, () => copySelection(true)],
-    [`削除`, () => deleteSelection()],
+    [T('コピー({0}個)', n), () => copySelection(false)],
+    [T('切り取り'), () => copySelection(true)],
+    [T('削除'), () => deleteSelection()],
     ['-'],
-    ['音程を半音上げる', () => pitchEntity(1)],
-    ['音程を半音下げる', () => pitchEntity(-1)],
-    ['音量を上げる', () => entVolume(10)],
-    ['音量を下げる', () => entVolume(-10)],
-    ['終わりで音を止める(切り替え)', () => toggleStopAtEnd()],
-    ['別の言語版にする', () => cycleEntityLanguage(1)],
+    [T('音程を半音上げる'), () => pitchEntity(1)],
+    [T('音程を半音下げる'), () => pitchEntity(-1)],
+    [T('音量を上げる'), () => entVolume(10)],
+    [T('音量を下げる'), () => entVolume(-10)],
+    [T('終わりで音を止める(切り替え)'), () => toggleStopAtEnd()],
+    [T('別の言語版にする'), () => cycleEntityLanguage(1)],
     ['-'],
-    [`選んだ${n}個をパターンとして保存`, () => saveSelectionAsPattern()],
+    [T('選んだ{0}個をパターンとして保存', n), () => saveSelectionAsPattern()],
   ] : [
-    ['ここに貼り付け', () => pasteAt(beat)],
-    ['ここにカーソルを移動', () => { cursorBeat = beat; }],
-    ['ここの拍子を設定', () => editTimeSignature(beat)],
-    ['ここのテンポを変える', async () => { const b = window.prompt(`拍${beat}からのテンポ(BPM)`, '120'); if (b) { await act(`/api/tempo?beat=${beat}&bpm=${parseFloat(b)}`); await refreshRemix(); } }],
+    [T('ここに貼り付け'), () => pasteAt(beat)],
+    [T('ここにカーソルを移動'), () => { cursorBeat = beat; }],
+    [T('ここの拍子を設定'), () => editTimeSignature(beat)],
+    [T('ここのテンポを変える'), async () => { const b = window.prompt(T('拍{0}からのテンポ(BPM)', beat), '120'); if (b) { await act(`/api/tempo?beat=${beat}&bpm=${parseFloat(b)}`); await refreshRemix(); } }],
   ];
   closeMenu();
   menuEl = document.createElement('div');
@@ -837,8 +837,8 @@ function hoverTip(ev) {
   if (!tipEl) { tipEl = document.createElement('div'); tipEl.className = 'v-tip'; tipEl.setAttribute('aria-hidden', 'true'); document.body.appendChild(tipEl); }
   if (!h) { tipEl.hidden = true; return; }
   const e = h.e;
-  tipEl.textContent = `${e.name}${e.game ? '(' + e.game + ')' : ''} 拍${Math.round(e.beat * 1000) / 1000} 長さ${Math.round(e.width * 1000) / 1000}` +
-                      `${e.semitone ? ' 半音' + e.semitone : ''}${e.volume !== 100 ? ' 音量' + e.volume : ''}${e.known ? '' : ' (音が見つかりません)'}`;
+  tipEl.textContent = e.name + (e.game ? '(' + e.game + ')' : '') + ' ' + T('拍{0} 長さ{1}', Math.round(e.beat * 1000) / 1000, Math.round(e.width * 1000) / 1000) +
+                      (e.semitone ? T(' 半音{0}', e.semitone) : '') + (e.volume !== 100 ? T(' 音量{0}', e.volume) : '') + (e.known ? '' : T(' (音が見つかりません)'));
   tipEl.hidden = false;
   tipEl.style.left = (ev.clientX + 14) + 'px'; tipEl.style.top = (ev.clientY + 14) + 'px';
 }
@@ -860,34 +860,34 @@ editorEl.addEventListener('keydown', async ev => {
   }
   else if (ctrl && k.toLowerCase() === 'a') {
     handled(); setSelection(entities.map(e => e.uid));
-    say(`すべて選択。${entities.length}個`);
+    say(T('すべて選択。{0}個', entities.length));
   }
   else if (!ctrl && k.toLowerCase() === 'k') {
     handled();
-    if (selEntity < 0 || !entities[selEntity]) { say('カーソルをエンティティに合わせてから押してください'); return; }
+    if (selEntity < 0 || !entities[selEntity]) { say(T('カーソルをエンティティに合わせてから押してください')); return; }
     const u = entities[selEntity].uid;
-    if (V.selUids.has(u)) { V.selUids.delete(u); say(`選択から外しました。${V.selUids.size}個選択中`); }
-    else { V.selUids.add(u); say(`選択に加えました。${V.selUids.size}個選択中。コマンドとCでコピー、Nでパターンとして保存`); }
+    if (V.selUids.has(u)) { V.selUids.delete(u); say(T('選択から外しました。{0}個選択中', V.selUids.size)); }
+    else { V.selUids.add(u); say(T('選択に加えました。{0}個選択中。コマンドとCでコピー、Nでパターンとして保存', V.selUids.size)); }
   }
-  else if (k === 'Escape' && multi) { handled(); V.selUids.clear(); say('複数選択を解除しました'); }
+  else if (k === 'Escape' && multi) { handled(); V.selUids.clear(); say(T('複数選択を解除しました')); }
   else if (!ctrl && k.toLowerCase() === 'm') { handled(); await toggleMetronome(); }
   else if (!ctrl && k.toLowerCase() === 'w') {
     handled();
     const e = entities[selEntity];
-    if (!e || !e.text) { say('字幕が選ばれていません'); return; }
+    if (!e || !e.text) { say(T('字幕が選ばれていません')); return; }
     const box = document.getElementById('subtitleText');
-    box.value = (e.name.split(': ').slice(1).join(': ') || '').replace('(文字なし)', '');
+    box.value = (e.name.split(': ').slice(1).join(': ') || '').replace(T('(文字なし)'), '');
     box.focus();
-    say('字幕の文字を入力して、エンターを押してください。いまの文字: ' + (box.value || 'なし'));
+    say(T('字幕の文字を入力して、エンターを押してください。いまの文字: ') + (box.value || T('なし')));
   }
   else if (!ctrl && k.toLowerCase() === 'n') {
     handled();
     const box = document.getElementById('patternName');
-    if (box) { box.focus(); say(`選んでいる${selectedEntities().length}個をパターンとして保存します。名前を入力してエンターを押してください`); }
+    if (box) { box.focus(); say(T('選んでいる{0}個をパターンとして保存します。名前を入力してエンターを押してください', selectedEntities().length)); }
   }
   else if (!ctrl && k.toLowerCase() === 't' && !shift) {
     handled(); const bpm = tapTempo();
-    if (V.taps.length === 4 || (V.taps.length > 4 && V.taps.length % 4 === 0)) say(`テンポ${bpm}。シフトとTでカーソル位置に設定`);
+    if (V.taps.length === 4 || (V.taps.length > 4 && V.taps.length % 4 === 0)) say(T('テンポ{0}。シフトとTでカーソル位置に設定', bpm));
   }
   else if (!ctrl && k.toLowerCase() === 't' && shift) { handled(); await applyTapTempo(); }
   else if (multi && (k === 'Delete' || k === 'Backspace' || (!ctrl && k.toLowerCase() === 'x'))) { handled(); await deleteSelection(); }
@@ -933,15 +933,15 @@ function frame() {
     q('.v-play').textContent = p.paused ? '▶' : '■';
     const m = measureAt(cursorBeat);
     const n = V.selUids.size || (selEntity >= 0 ? 1 : 0);
-    q('.v-pos').textContent = `カーソル 拍${Math.round(cursorBeat * 1000) / 1000}${m ? `(${m.measure}小節 ${m.part + 1}拍目)` : ''}  ${fmtTime(secondsAt(cursorBeat))}`;
+    q('.v-pos').textContent = T('カーソル 拍{0}', Math.round(cursorBeat * 1000) / 1000) + (m ? T('({0}小節 {1}拍目)', m.measure, m.part + 1) : '') + '  ' + fmtTime(secondsAt(cursorBeat));
     q('.v-status').innerHTML = '';
     const add = (label, val) => { const s = document.createElement('span'); s.innerHTML = label + ' <b></b>'; s.querySelector('b').textContent = val; q('.v-status').appendChild(s); };
-    add('エンティティ', String(entities.length));
-    add('選択', n ? `${n}個` + (n === 1 && entities[selEntity] ? `(${entities[selEntity].name})` : '') : 'なし');
-    add('長さ', V.list ? `${Math.round(V.list.end_beat * 100) / 100}拍 / ${fmtTime(secondsAt(V.list.end_beat))}` : '');
+    add(T('エンティティ'), String(entities.length));
+    add(T('選択'), n ? T('{0}個', n) + (n === 1 && entities[selEntity] ? `(${entities[selEntity].name})` : '') : T('なし'));
+    add(T('長さ'), V.list ? T('{0}拍', Math.round(V.list.end_beat * 100) / 100) + ' / ' + fmtTime(secondsAt(V.list.end_beat)) : '');
     const g = games[gameIndex], o = objects[objIndex];
-    add('置くもの', o ? `${o.name}${g ? '(' + g.name + ')' : ''}` : 'なし');
-    add('', 'ダブルクリックで置く ・ ドラッグで移動 ・ 右端で長さ ・ 空いた所をドラッグで範囲選択 ・ 右クリックでメニュー');
+    add(T('置くもの'), o ? `${o.name}${g ? '(' + g.name + ')' : ''}` : T('なし'));
+    add('', T('ダブルクリックで置く ・ ドラッグで移動 ・ 右端で長さ ・ 空いた所をドラッグで範囲選択 ・ 右クリックでメニュー'));
     renderPicker(false);
     draw();
   }

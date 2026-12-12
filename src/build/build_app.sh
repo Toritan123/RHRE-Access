@@ -11,7 +11,7 @@ trap 'rm -rf "$WORK"' EXIT
 osacompile -s -o "$WORK/RemixVoice.app" "$HERE/main.applescript" >/dev/null   # -s: 開いたままにする(stay-open)
 APP="$WORK/RemixVoice.app"
 mkdir -p "$APP/Contents/Resources/app"
-cp "$SRC/server.py" "$SRC/remixvoice.py" "$SRC/editing.py" "$SRC/game_names_ja.json" "$SRC/game_order.json" \
+cp "$SRC/server.py" "$SRC/remixvoice.py" "$SRC/editing.py" "$SRC/game_names_ja.json" "$SRC/game_order.json" "$SRC/i18n_en.json" \
    "$SRC/RemixVoiceの使い方.txt" "$APP/Contents/Resources/app/"
 cp -R "$SRC/web" "$APP/Contents/Resources/app/web"
 cp "$HERE/launcher.sh" "$APP/Contents/Resources/launcher.sh"

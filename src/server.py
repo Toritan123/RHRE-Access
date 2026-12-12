@@ -100,7 +100,8 @@ def autosave_found():
         return None
     if not meta.get("entities") or not os.path.exists(AUTOSAVE_FILE):
         return None
-    meta["when"] = time.strftime("%m月%d日 %H時%M分", time.localtime(meta.get("time", 0)))
+    lt = time.localtime(meta.get("time", 0))
+    meta["when"] = T("{0}月{1}日 {2}時{3}分", lt.tm_mon, lt.tm_mday, lt.tm_hour, "%02d" % lt.tm_min)
     return meta
 
 
@@ -257,14 +258,14 @@ def download_database(branch="master"):
     parent = os.path.dirname(target)        # 例: ~/.rhre3/sfx
     tmp = target + ".tmp"
     try:
-        _db_set("running", 0, "準備しています")
+        _db_set("running", 0, T("準備しています"))
         if os.path.isdir(tmp):
             _sh.rmtree(tmp, ignore_errors=True)
         os.makedirs(parent, exist_ok=True)
 
         git = _sh.which("git")
         if git:
-            _db_set("running", 2, "効果音データベースをダウンロードしています")
+            _db_set("running", 2, T("効果音データベースをダウンロードしています"))
             proc = subprocess.Popen(
                 [git, "clone", "--depth", "1", "--branch", branch, "--progress", SFX_REPO, tmp],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -283,11 +284,11 @@ def download_database(branch="master"):
                         val = 90 + pct * 0.07
                     if val - last >= 1:
                         last = val
-                        _db_set("running", val, f"ダウンロード中 {int(val)}パーセント")
+                        _db_set("running", val, T("ダウンロード中 {0}パーセント", int(val)))
             if proc.wait() != 0:
-                raise RuntimeError("gitでの取得に失敗しました")
+                raise RuntimeError(T("gitでの取得に失敗しました"))
         else:
-            _db_set("running", 2, "効果音データベースをダウンロードしています")
+            _db_set("running", 2, T("効果音データベースをダウンロードしています"))
             zpath = os.path.join(parent, "db.zip")
             with urllib.request.urlopen(rv.sfx_zip_url(branch)) as r, open(zpath, "wb") as f:
                 total = int(r.headers.get("Content-Length") or 0)
@@ -302,8 +303,8 @@ def download_database(branch="master"):
                     val = 5 + (got / total * 80 if total else 40)
                     if val - last >= 1:
                         last = val
-                        _db_set("running", val, f"ダウンロード中 {int(val)}パーセント")
-            _db_set("running", 86, "展開しています")
+                        _db_set("running", val, T("ダウンロード中 {0}パーセント", int(val)))
+            _db_set("running", 86, T("展開しています"))
             with zipfile.ZipFile(zpath) as z:
                 z.extractall(parent)
             os.remove(zpath)
@@ -311,9 +312,9 @@ def download_database(branch="master"):
             os.rename(extracted, tmp)
 
         if not os.path.isdir(os.path.join(tmp, "games")):
-            raise RuntimeError("取得したデータにgamesフォルダがありません")
+            raise RuntimeError(T("取得したデータにgamesフォルダがありません"))
 
-        _db_set("running", 97, "入れ替えています")
+        _db_set("running", 97, T("入れ替えています"))
         if os.path.isdir(target):
             old = target + ".old"
             _sh.rmtree(old, ignore_errors=True)
@@ -321,17 +322,17 @@ def download_database(branch="master"):
             _sh.rmtree(old, ignore_errors=True)
         os.rename(tmp, target)
 
-        _db_set("running", 98, "効果音を読み込んでいます")
+        _db_set("running", 98, T("効果音を読み込んでいます"))
         with lock:
             rv.set_sfx_root(target)
             save_branch(branch)
             reload_database()
         n = sum(1 for g in db.games.values() if not g.get("_custom"))
-        _db_set("done", 100, f"効果音データベース{BRANCH_JA[branch]}の用意ができました。"
-                             f"第{db.version}版、{n}ゲームです。このページを読み込み直すと使えます。")
+        _db_set("done", 100, T("効果音データベース{0}の用意ができました。第{1}版、{2}ゲームです。このページを読み込み直すと使えます。",
+                               T(BRANCH_JA[branch]), db.version, n))
     except Exception as e:
         _sh.rmtree(tmp, ignore_errors=True)
-        _db_set("error", 0, "ダウンロードに失敗しました", str(e))
+        _db_set("error", 0, T("ダウンロードに失敗しました"), str(e))
 
 
 APP_NAME = "RemixVoice"
@@ -405,6 +406,40 @@ except Exception:
     pass
 
 
+def system_lang():
+    """Macの言語設定がいちばん上で日本語なら ja、それ以外は en"""
+    try:
+        out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"],
+                             capture_output=True, text=True, timeout=3).stdout
+        m = _re.search(r'[A-Za-z]{2}', out)
+        return "ja" if m and m.group(0).lower() == "ja" else "en"
+    except Exception:
+        return "ja"
+
+
+if settings.get("ui_lang") not in ("ja", "en"):
+    settings["ui_lang"] = system_lang()
+    if settings["ui_lang"] == "en":
+        settings["name_lang"] = "en"
+
+# 画面の言葉の英訳(i18n_en.json)。キーは日本語の文、{0} {1} は差し込む値
+I18N_EN = {}
+try:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "i18n_en.json"), encoding="utf-8") as _f:
+        I18N_EN = {k: v for k, v in json.load(_f).items() if not k.startswith("_")}
+except Exception:
+    pass
+
+
+def T(text, *args):
+    """画面に出す文。英語にしているときは英訳を使う"""
+    if settings.get("ui_lang") == "en":
+        text = I18N_EN.get(text, text)
+    for i, a in enumerate(args):
+        text = text.replace("{%d}" % i, str(a))
+    return text
+
+
 def save_settings():
     try:
         with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
@@ -426,7 +461,7 @@ def jp_game_name(en_name):
     else:
         b = base
         if b.endswith(" Tempo Up!"):
-            b, extra = b[:-10].strip(), " テンポアップ"
+            b, extra = b[:-10].strip(), " テンポアップ"   # 日本語名のときだけ通る
         elif b.endswith(" 2"):
             b, extra = b[:-2].strip(), " 2"
         jp = GAME_NAMES_JA.get(b)
@@ -521,14 +556,14 @@ def swing_label(t):
     if t.swing_ratio <= 50:
         return ""
     names = {60: "弱スイング", 67: "シャッフル", 72: "強スイング", 75: "付点"}
-    nm = names.get(t.swing_ratio, f"{t.swing_ratio}%")
-    unit = "8分" if t.swing_division >= 1.0 else "16分"
-    return f" スイング:{nm}({unit})"
+    nm = T(names[t.swing_ratio]) if t.swing_ratio in names else f"{t.swing_ratio}%"
+    unit = T("8分") if t.swing_division >= 1.0 else T("16分")
+    return T(" スイング:{0}({1})", nm, unit)
 
 
 def note_name(obj, semitone):
     written = obj.get("writtenPitch", 0) if obj and obj["type"] == "cue" else 0
-    return NOTE_JA[((semitone + written) % 12 + 12) % 12]
+    return T(NOTE_JA[((semitone + written) % 12 + 12) % 12])
 
 
 # ---------------------------------------------------------------- 状態のスナップショット(アンドゥ)
@@ -639,7 +674,7 @@ def lang_label(g):
     vs = game_variants(g)
     if not vs or vs[0]["id"] == g["id"]:
         return ""
-    return LANG_JA.get(g.get("language") or "", g.get("language") or "")
+    return T(LANG_JA.get(g.get("language") or "", g.get("language") or ""))
 
 
 def sorted_games():
@@ -722,7 +757,7 @@ def obj_display_name(obj):
 def obj_info(obj):
     return {"id": obj["_fullId"],
             "name": obj_display_name(obj),
-            "kind": KIND_JA.get(obj["type"], obj["type"]),
+            "kind": T(KIND_JA.get(obj["type"], obj["type"])),
             "dur": round(default_duration(obj), 3)}
 
 
@@ -732,9 +767,9 @@ def entity_info(i, e):
     game = display_game_name(db.games[obj["_game"]]) if obj and obj["_game"] in db.games else ""
     extra = getattr(e, "extra", {}) or {}
     if (obj is None or obj.get("type") == "subtitleEntity") and "subtitle" in extra:
-        name = f'{obj_display_name(obj) if obj else "字幕"}: {extra.get("subtitle") or "(文字なし)"}'
+        name = f'{obj_display_name(obj) if obj else T("字幕")}: {extra.get("subtitle") or T("(文字なし)")}'
     elif obj is not None and obj.get("type") == "subtitleEntity":
-        name = f'{obj_display_name(obj)}: (文字なし)'
+        name = f'{obj_display_name(obj)}: {T("(文字なし)")}'
     is_text = (obj is not None and obj.get("type") == "subtitleEntity") or "subtitle" in extra
     return {"index": i, "uid": e.uid, "beat": e.beat, "track": e.track + 1,
             "width": e.width, "span": remix.entity_span(e), "name": name, "game": game,
@@ -776,8 +811,8 @@ def fixed_widths_note():
         return ""
     remix.dirty = True
     bump_version()          # 自動保存にも直した長さを残す
-    return (f"。{n}個のパターンの長さが以前のRemixVoiceの計算違いで違う長さで保存されていたので、"
-            "RHREと同じ長さに直しました。保存し直すとRHREでも正しい速さで鳴ります")
+    return T("。{0}個のパターンの長さが以前のRemixVoiceの計算違いで違う長さで保存されていたので、"
+             "RHREと同じ長さに直しました。保存し直すとRHREでも正しい速さで鳴ります", n)
 
 
 def entities_by_uids(text):
@@ -1272,7 +1307,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         except Exception as ex:
             try:
-                self._send(500, json.dumps({"message": "エラー: " + str(ex)}, ensure_ascii=False).encode("utf-8"))
+                self._send(500, json.dumps({"message": T("エラー: ") + str(ex)}, ensure_ascii=False).encode("utf-8"))
             except Exception:
                 pass
 
@@ -1302,17 +1337,17 @@ class Handler(BaseHTTPRequestHandler):
                         "games": [
                 {"id": g["id"],
                  "name": display_game_name(g),
-                 "series": "カスタム" if g.get("_custom") else SERIES_JA.get(g.get("series", ""), ""),
+                 "series": T("カスタム") if g.get("_custom") else T(SERIES_JA.get(g.get("series", ""), "")),
                  "langs": [{"id": v["id"],
-                            "label": LANG_JA.get(v.get("language") or "", v.get("language") or "?")}
+                            "label": T(LANG_JA.get(v.get("language") or "", v.get("language") or "?"))}
                            for v in game_variants(g)]}
                 for g in sorted_games()] + [
-                {"id": editing.STORED_GAME_ID, "name": "保存したパターン", "series": "自分のパターン",
+                {"id": editing.STORED_GAME_ID, "name": T("保存したパターン"), "series": T("自分のパターン"),
                  "langs": [], "stored": True}]})
 
         elif path == "/api/objects" and q.get("game") == editing.STORED_GAME_ID:
-            self._json({"objects": [{"id": p["id"], "name": p["name"],
-                                     "kind": "保存パターン(" + p["source"] + ")",
+            self._json({"objects": [{"id": p["id"], "name": p["name"] if p["name"] != "名前なし" else T("名前なし"),
+                                     "kind": T("保存パターン({0})", p["source"]),
                                      "dur": p["dur"], "own": p["own"], "count": p["count"]}
                                     for p in editing.list_patterns(db)]})
 
@@ -1328,20 +1363,20 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/place" and q.get("id", "").startswith("stored:"):
             p = editing.get_pattern(db, q.get("id", ""))
             if p is None:
-                self._json({"message": "保存したパターンが見つかりません", "index": -1})
+                self._json({"message": T("保存したパターンが見つかりません"), "index": -1})
                 return
             beat = snap_beat(q.get("beat", 0))
             push_undo()
             prefer = int(float(q["track"])) if "track" in q else None
             added = editing.place_nodes(remix, db, p["nodes"], beat, prefer)
-            self._json({"message": f'配置。保存パターン{p["name"]}、{len(added)}個、拍{bshow(beat)}、'
-                                   f'トラック{min(e.track for e in added) + 1}から',
+            self._json({"message": T("配置。保存パターン{0}、{1}個、拍{2}、トラック{3}から",
+                                     p["name"], len(added), bshow(beat), min(e.track for e in added) + 1),
                         "index": remix.entities.index(added[0]), "uids": [e.uid for e in added]})
 
         elif path == "/api/place":
             obj = db.resolve(q.get("id", ""))
             if obj is None:
-                self._json({"message": "パターンが見つかりません", "index": -1})
+                self._json({"message": T("パターンが見つかりません"), "index": -1})
                 return
             beat = snap_beat(q.get("beat", 0))
             width = default_duration(obj)
@@ -1357,16 +1392,16 @@ class Handler(BaseHTTPRequestHandler):
             idx = remix.entities.index(e)
             if obj.get("type") == "subtitleEntity":
                 e.extra = {"subtitle": "", "subtitleType": obj.get("subtitleType", "subtitle")}
-                self._json({"message": f'{obj_display_name(obj)}を置きました。拍{bshow(beat)}、トラック{track + 1}。'
-                                       'Wキーで文字を入力します', "index": idx, "uids": [e.uid]})
+                self._json({"message": T("{0}を置きました。拍{1}、トラック{2}。Wキーで文字を入力します",
+                                         obj_display_name(obj), bshow(beat), track + 1), "index": idx, "uids": [e.uid]})
                 return
-            self._json({"message": f'配置。{obj.get("name", "?")}、拍{bshow(beat)}、トラック{track + 1}',
+            self._json({"message": T("配置。{0}、拍{1}、トラック{2}", obj.get("name", "?"), bshow(beat), track + 1),
                         "index": idx})
 
         elif path == "/api/nudge":
             i = int(q.get("index", -1))
             if not (0 <= i < len(remix.entities)):
-                self._json({"message": "その番号はありません", "index": -1})
+                self._json({"message": T("その番号はありません"), "index": -1})
                 return
             e = remix.entities[i]
             push_undo()
@@ -1374,7 +1409,7 @@ class Handler(BaseHTTPRequestHandler):
             e.track = max(0, min(e.track + int(q.get("dtrack", 0)), remix.track_count - 1))
             remix.entities.sort(key=lambda x: (x.beat, x.track))
             remix.dirty = True
-            self._json({"message": f"拍{bshow(e.beat)}、トラック{e.track + 1}",
+            self._json({"message": T("拍{0}、トラック{1}", bshow(e.beat), e.track + 1),
                         "index": remix.entities.index(e)})
 
         elif path == "/api/list":
@@ -1382,8 +1417,8 @@ class Handler(BaseHTTPRequestHandler):
                 "entities": [entity_info(i, e) for i, e in enumerate(remix.entities)],
                 "tempos": [{"beat": t.beat, "bpm": t.bpm, "swing": swing_label(t),
                             "width": t.width} for t in remix.tempo.ordered()],
-                "music": (remix.music_name or "なし") + f"(開始位置{remix.music_start_sec:g}秒 = 拍{beat_of(remix.music_start_sec):g}"
-                         + (f"、無音カット{remix.music_trim_sec:.2f}秒" if getattr(remix, "music_trim_sec", 0) > 0 else "") + ")",
+                "music": (remix.music_name or T("なし")) + T("(開始位置{0}秒 = 拍{1}", f"{remix.music_start_sec:g}", f"{beat_of(remix.music_start_sec):g}")
+                         + (T("、無音カット{0}秒", f"{remix.music_trim_sec:.2f}") if getattr(remix, "music_trim_sec", 0) > 0 else "") + ")",
                 "sfx_volumes": sorted(getattr(remix, "sfx_volumes", []), key=lambda v: v.get("beat", 0)),
                 "music_volumes": sorted(remix.music_volumes, key=lambda v: v.get("beat", 0)),
                 "swing_ratio": remix.tempo.changes[0].swing_ratio if remix.tempo.changes else 50,
@@ -1400,59 +1435,59 @@ class Handler(BaseHTTPRequestHandler):
             i = int(q.get("index", -1))
             dw = float(q.get("dwidth", 0))
             if not (0 <= i < len(remix.entities)):
-                self._json({"message": "エンティティが選択されていません", "index": -1})
+                self._json({"message": T("エンティティが選択されていません"), "index": -1})
                 return
             e = remix.entities[i]
             obj = db.resolve(e.datamodel)
             if not is_stretchable(obj):
-                self._json({"message": "このエンティティは伸縮できません", "index": i})
+                self._json({"message": T("このエンティティは伸縮できません"), "index": i})
                 return
             push_undo()
             e.width = max(0.125, snap_beat(e.width + dw))
             remix.dirty = True
             if obj["type"] == "equidistant":
-                msg = f"間隔{bshow(e.width)}拍"
+                msg = T("間隔{0}拍", bshow(e.width))
             else:
-                msg = f"長さ{bshow(e.width)}拍"
+                msg = T("長さ{0}拍", bshow(e.width))
             self._json({"message": msg, "index": i})
 
         elif path == "/api/entvolume":
             i = int(q.get("index", -1))
             delta = int(float(q.get("delta", 0)))
             if not (0 <= i < len(remix.entities)):
-                self._json({"message": "エンティティが選択されていません", "index": -1})
+                self._json({"message": T("エンティティが選択されていません"), "index": -1})
                 return
             e = remix.entities[i]
             push_undo()
             e.volume = max(0, min(200, e.volume + delta))
             remix.dirty = True
-            self._json({"message": f"音量{e.volume}パーセント", "index": i})
+            self._json({"message": T("音量{0}パーセント", e.volume), "index": i})
 
         elif path == "/api/stopatend":
             i = int(q.get("index", -1))
             if not (0 <= i < len(remix.entities)):
-                self._json({"message": "エンティティが選択されていません", "index": -1})
+                self._json({"message": T("エンティティが選択されていません"), "index": -1})
                 return
             e = remix.entities[i]
             push_undo()
             e.stop_at_end = not getattr(e, "stop_at_end", False)
             remix.dirty = True
-            self._json({"message": ("終わりで音を止めます" if e.stop_at_end
-                                    else "終わりで音を止めません(最後まで鳴らす)"), "index": i})
+            self._json({"message": (T("終わりで音を止めます") if e.stop_at_end
+                                    else T("終わりで音を止めません(最後まで鳴らす)")), "index": i})
 
         elif path == "/api/entity_lang":
             # 置いたエンティティの言語版を差し替える(拍・長さ・音量・音程はそのまま)
             i = int(q.get("index", -1))
             dr = 1 if int(q.get("dir", 1)) >= 0 else -1
             if not (0 <= i < len(remix.entities)):
-                self._json({"message": "エンティティが選択されていません", "index": -1})
+                self._json({"message": T("エンティティが選択されていません"), "index": -1})
                 return
             e = remix.entities[i]
             obj = db.resolve(e.datamodel)
             game = db.games.get(obj["_game"]) if obj else None
             vs = game_variants(game) if game else []
             if obj is None or len(vs) < 2:
-                self._json({"message": "このエンティティに他の言語版はありません。"
+                self._json({"message": T("このエンティティに他の言語版はありません。")
                             + (display_game_name(game) if game else ""), "index": i})
                 return
             at = next((k for k, v in enumerate(vs) if v["id"] == obj["_game"]), 0)
@@ -1464,51 +1499,49 @@ class Handler(BaseHTTPRequestHandler):
                     target = (vs[at], cand)
                     break
             if target is None:
-                self._json({"message": "他の言語版に同じキューがありません。"
-                            "このゲームは言語ごとにキューの名前が違います("
-                            + display_game_name(game) + ")。"
-                            "Lキーでその言語版の一覧を開いて選び直してください", "index": i})
+                self._json({"message": T("他の言語版に同じキューがありません。このゲームは言語ごとにキューの名前が違います({0})。"
+                                         "Lキーでその言語版の一覧を開いて選び直してください", display_game_name(game)), "index": i})
                 return
             v, cand = target
             push_undo()
             e.datamodel = cand["_fullId"]
             remix.dirty = True
-            label = LANG_JA.get(v.get("language") or "", v.get("language") or "?")
-            self._json({"message": f"{label}版にしました。{at + 1}、{len(vs)}中。"
-                        + f"{display_game_name(v)} の {cand.get('name', '')}", "index": i})
+            label = T(LANG_JA.get(v.get("language") or "", v.get("language") or "?"))
+            self._json({"message": T("{0}版にしました。{1}、{2}中。{3} の {4}", label, at + 1, len(vs),
+                                     display_game_name(v), cand.get('name', '')), "index": i})
 
         elif path == "/api/pitch":
             i = int(q.get("index", -1))
             delta = int(q.get("delta", 0))
             if not (0 <= i < len(remix.entities)):
-                self._json({"message": "エンティティが選択されていません", "index": -1})
+                self._json({"message": T("エンティティが選択されていません"), "index": -1})
                 return
             e = remix.entities[i]
             obj = db.resolve(e.datamodel)
             if not can_repitch(obj):
-                self._json({"message": "このキューは音程を変更できません", "index": i})
+                self._json({"message": T("このキューは音程を変更できません"), "index": i})
                 return
             push_undo()
             e.semitone = max(-24, min(24, e.semitone + delta))
             remix.dirty = True
-            self._json({"message": f"半音{e.semitone:+d}、{note_name(obj, e.semitone)}", "index": i})
+            self._json({"message": T("半音{0}、{1}", f"{e.semitone:+d}", note_name(obj, e.semitone)), "index": i})
 
         elif path == "/api/delete":
             i = int(q.get("index", -1))
             if not (0 <= i < len(remix.entities)):
-                self._json({"message": "その番号はありません"})
+                self._json({"message": T("その番号はありません")})
                 return
             push_undo()
             e = remix.entities.pop(i)
             remix.dirty = True
             obj = db.resolve(e.datamodel)
-            self._json({"message": f'削除。{obj.get("name", "?") if obj else "エンティティ"}'})
+            self._json({"message": T("削除。{0}", obj.get("name", "?") if obj else T("エンティティ"))})
 
         # ------------------------------------------------ 複数選択・見える画面の編集
         elif path == "/api/move_many":
             ents = entities_by_uids(q.get("uids"))
             if not ents:
-                self._json({"message": "エンティティが選択されていません", "uids": []})
+                self._json({"message": T("エンティティが選択されていません"), "uids": []})
                 return
             dbeat = float(q.get("dbeat", 0))
             dtrack = int(float(q.get("dtrack", 0)))
@@ -1516,7 +1549,7 @@ class Handler(BaseHTTPRequestHandler):
             dbeat = max(dbeat, -min(e.beat for e in ents))
             dtrack = max(min(dtrack, remix.track_count - 1 - max(e.track for e in ents)), -min(e.track for e in ents))
             if abs(dbeat) < 1e-9 and dtrack == 0:
-                self._json({"message": "動かせません", "uids": [e.uid for e in ents]})
+                self._json({"message": T("動かせません"), "uids": [e.uid for e in ents]})
                 return
             push_undo()
             for e in ents:
@@ -1525,50 +1558,50 @@ class Handler(BaseHTTPRequestHandler):
             remix.entities.sort(key=lambda x: (x.beat, x.track))
             remix.dirty = True
             first = min(ents, key=lambda x: (x.beat, x.track))
-            self._json({"message": f"{len(ents)}個を移動。先頭は拍{bshow(first.beat)}、トラック{first.track + 1}",
+            self._json({"message": T("{0}個を移動。先頭は拍{1}、トラック{2}", len(ents), bshow(first.beat), first.track + 1),
                         "uids": [e.uid for e in ents]})
 
         elif path == "/api/set_width":
             ents = entities_by_uids(q.get("uid"))
             if not ents:
-                self._json({"message": "エンティティが選択されていません"})
+                self._json({"message": T("エンティティが選択されていません")})
                 return
             e = ents[0]
             if not is_stretchable(db.resolve(e.datamodel)):
-                self._json({"message": "このエンティティは伸縮できません"})
+                self._json({"message": T("このエンティティは伸縮できません")})
                 return
             push_undo()
             e.width = max(snap_beat(float(q.get("width", e.width))), 1 / 48)
             remix.dirty = True
-            self._json({"message": f"長さ{bshow(e.width)}拍"})
+            self._json({"message": T("長さ{0}拍", bshow(e.width))})
 
         elif path == "/api/delete_many":
             ents = entities_by_uids(q.get("uids"))
             if not ents:
-                self._json({"message": "エンティティが選択されていません"})
+                self._json({"message": T("エンティティが選択されていません")})
                 return
             push_undo()
             ids = {id(e) for e in ents}
             remix.entities = [e for e in remix.entities if id(e) not in ids]
             remix.dirty = True
-            self._json({"message": f"{len(ents)}個を削除しました"})
+            self._json({"message": T("{0}個を削除しました", len(ents))})
 
         elif path == "/api/copy":
             ents = entities_by_uids(q.get("uids"))
             self._json({"data": editing.entities_to_clip(ents),
-                        "message": f"{len(ents)}個をコピーしました" if ents else "エンティティが選択されていません"})
+                        "message": T("{0}個をコピーしました", len(ents)) if ents else T("エンティティが選択されていません")})
 
         elif path == "/api/track_count":
             n = max(1, min(int(float(q.get("n", remix.track_count))), 20))
             used = max((e.track for e in remix.entities), default=-1) + 1
             if n < used:
-                self._json({"message": f"トラック{used}にエンティティがあるので、{used}より減らせません",
+                self._json({"message": T("トラック{0}にエンティティがあるので、{0}より減らせません", used),
                             "track_count": remix.track_count})
                 return
             push_undo()
             remix.track_count = n
             remix.dirty = True
-            self._json({"message": f"トラックは{n}本です", "track_count": n})
+            self._json({"message": T("トラックは{0}本です", n), "track_count": n})
 
         elif path == "/api/beat_times":
             # 再生位置の表示用: 拍 from から0.25拍ごとの「from からの秒」
@@ -1592,19 +1625,19 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/entity_text":
             ents = entities_by_uids(q.get("uid"))
             if not ents:
-                self._json({"message": "エンティティが選択されていません"})
+                self._json({"message": T("エンティティが選択されていません")})
                 return
             e = ents[0]
             obj = db.resolve(e.datamodel)
             if not ((obj and obj.get("type") == "subtitleEntity") or "subtitle" in (e.extra or {})):
-                self._json({"message": "文字を入れられるのは字幕のエンティティだけです"})
+                self._json({"message": T("文字を入れられるのは字幕のエンティティだけです")})
                 return
             push_undo()
             e.extra = dict(e.extra or {})
             e.extra["subtitle"] = q.get("text", "")
             e.extra.setdefault("subtitleType", obj.get("subtitleType", "subtitle") if obj else "subtitle")
             remix.dirty = True
-            self._json({"message": f'字幕の文字を「{q.get("text", "")}」にしました'})
+            self._json({"message": T("字幕の文字を「{0}」にしました", q.get("text", ""))})
 
         elif path == "/api/waveform":
             self._json(music_waveform())
@@ -1614,8 +1647,8 @@ class Handler(BaseHTTPRequestHandler):
             on = q.get("on", "1") == "1"
             settings["metronome"] = on
             save_settings()
-            self._json({"message": "メトロノーム、オン。再生で拍ごとに鳴ります(書き出しには入りません)" if on
-                        else "メトロノーム、オフ", "metronome": on})
+            self._json({"message": T("メトロノーム、オン。再生で拍ごとに鳴ります(書き出しには入りません)") if on
+                        else T("メトロノーム、オフ"), "metronome": on})
 
         elif path == "/api/timesig":
             beat = max(0.0, snap_beat(q.get("beat", 0)))
@@ -1628,47 +1661,47 @@ class Handler(BaseHTTPRequestHandler):
             sigs.append({"beat": beat, "divisions": div, "beatUnit": unit})
             remix.time_signatures = editing.renumber_signatures(sigs)
             remix.dirty = True
-            self._json({"message": f"拍{bshow(beat)}から{div}/{unit}拍子にしました"})
+            self._json({"message": T("拍{0}から{1}/{2}拍子にしました", bshow(beat), div, unit)})
 
         elif path == "/api/timesig_delete":
             beat = float(q.get("beat", 0))
             sigs = [x for x in remix.time_signatures if abs(float(x.get("beat", 0)) - beat) > 1e-6]
             if len(sigs) == len(remix.time_signatures):
-                self._json({"message": "その拍に拍子はありません"})
+                self._json({"message": T("その拍に拍子はありません")})
                 return
             push_undo()
             remix.time_signatures = editing.renumber_signatures(sigs)
             remix.dirty = True
-            self._json({"message": f"拍{bshow(beat)}の拍子を消しました"})
+            self._json({"message": T("拍{0}の拍子を消しました", bshow(beat))})
 
         # ------------------------------------------------ 保存したパターン
         elif path == "/api/pattern_delete":
             ok = editing.delete_pattern(db, q.get("id", ""))
-            self._json({"message": "保存したパターンを削除しました" if ok
-                        else "削除できるのはRemixVoiceで保存したパターンだけです"})
+            self._json({"message": T("保存したパターンを削除しました") if ok
+                        else T("削除できるのはRemixVoiceで保存したパターンだけです")})
 
         elif path == "/api/pattern_rename":
             ok = editing.rename_pattern(db, q.get("id", ""), q.get("name", ""))
-            self._json({"message": "名前を変えました" if ok
-                        else "名前を変えられるのはRemixVoiceで保存したパターンだけです"})
+            self._json({"message": T("名前を変えました") if ok
+                        else T("名前を変えられるのはRemixVoiceで保存したパターンだけです")})
 
         elif path == "/api/undo":
             if not undo_stack:
-                self._json({"message": "これ以上戻れません"})
+                self._json({"message": T("これ以上戻れません")})
                 return
             redo_stack.append(snapshot())
             restore(undo_stack.pop())
             bump_version()
-            self._json({"message": f"元に戻しました。エンティティ{len(remix.entities)}個"})
+            self._json({"message": T("元に戻しました。エンティティ{0}個", len(remix.entities))})
 
         elif path == "/api/redo":
             if not redo_stack:
-                self._json({"message": "やり直すものがありません"})
+                self._json({"message": T("やり直すものがありません")})
                 return
             undo_stack.append(snapshot())
             restore(redo_stack.pop())
             bump_version()
-            self._json({"message": f"やり直しました。エンティティ{len(remix.entities)}個"})
+            self._json({"message": T("やり直しました。エンティティ{0}個", len(remix.entities))})
 
         elif path == "/api/status":
             end = remix.end_beat()
@@ -1677,14 +1710,14 @@ class Handler(BaseHTTPRequestHandler):
             mvs = sorted(remix.music_volumes, key=lambda v: v.get("beat", 0))
             vol_msg = ""
             if svs:
-                vol_msg += "。効果音の音量変更: " + "、".join(
-                    f"拍{v['beat']:g}から{v['volume']}パーセント" for v in svs)
+                vol_msg += T("。効果音の音量変更: ") + T("、").join(
+                    T("拍{0}から{1}パーセント", f"{v['beat']:g}", v['volume']) for v in svs)
             if mvs:
-                vol_msg += "。音楽の音量変更: " + "、".join(
-                    f"拍{v['beat']:g}から{v.get('volume', 100)}パーセント" for v in mvs)
-            msg = (f"エンティティ{len(remix.entities)}個。長さ{end:g}拍、約{sec:.1f}秒。"
-                   f"開始テンポ{remix.tempo.changes[0].bpm:g}。"
-                   f'音楽は{remix.music_name or "なし"}' + vol_msg)
+                vol_msg += T("。音楽の音量変更: ") + T("、").join(
+                    T("拍{0}から{1}パーセント", f"{v['beat']:g}", v.get('volume', 100)) for v in mvs)
+            msg = T("エンティティ{0}個。長さ{1}拍、約{2}秒。開始テンポ{3}。音楽は{4}",
+                    len(remix.entities), f"{end:g}", f"{sec:.1f}", f"{remix.tempo.changes[0].bpm:g}",
+                    remix.music_name or T("なし")) + vol_msg
             self._json({"message": msg, "end": end})
 
         elif path == "/api/swing":
@@ -1708,9 +1741,9 @@ class Handler(BaseHTTPRequestHandler):
             remix.dirty = True
             names = {50: "なし(ストレート)", 60: "弱いスイング", 67: "シャッフル(三連)",
                      72: "強いスイング", 75: "付点"}
-            nm = names.get(ratio, f"{ratio}%")
-            unit = "8分音符" if div >= 1.0 else "16分音符"
-            self._json({"message": f"拍{beat:g}から{nm}、{unit}単位にしました"})
+            nm = T(names[ratio]) if ratio in names else f"{ratio}%"
+            unit = T("8分音符") if div >= 1.0 else T("16分音符")
+            self._json({"message": T("拍{0}から{1}、{2}単位にしました", f"{beat:g}", nm, unit)})
 
         elif path == "/api/tempo":
             bpm = float(q.get("bpm", 120))
@@ -1728,65 +1761,65 @@ class Handler(BaseHTTPRequestHandler):
             remix.dirty = True
             preview_cache.clear()
             if width > 0:
-                self._json({"message": f"拍{beat:g}から{width:g}拍かけてテンポ{bpm:g}に変化させます"})
+                self._json({"message": T("拍{0}から{1}拍かけてテンポ{2}に変化させます", f"{beat:g}", f"{width:g}", f"{bpm:g}")})
             else:
-                self._json({"message": f"拍{beat:g}からテンポ{bpm:g}にしました"})
+                self._json({"message": T("拍{0}からテンポ{1}にしました", f"{beat:g}", f"{bpm:g}")})
 
         elif path == "/api/tempo_delete":
             beat = float(q.get("beat", -1))
             if len(remix.tempo.changes) <= 1:
-                self._json({"message": "最後のテンポは削除できません"})
+                self._json({"message": T("最後のテンポは削除できません")})
                 return
             push_undo()
             remix.tempo.changes = [t for t in remix.tempo.changes if abs(t.beat - beat) > 1e-6]
             remix.tempo.sort()
             remix.dirty = True
-            self._json({"message": f"拍{beat:g}のテンポ変更を削除しました"})
+            self._json({"message": T("拍{0}のテンポ変更を削除しました", f"{beat:g}")})
 
         elif path == "/api/music_trim":
             if remix.music_bytes is None:
-                self._json({"message": "音楽が読み込まれていません"})
+                self._json({"message": T("音楽が読み込まれていません")})
                 return
             silence = music_analysis.get("silence", 0.0)
             if silence < 0.05:
-                self._json({"message": "先頭の無音はほぼありません"})
+                self._json({"message": T("先頭の無音はほぼありません")})
                 return
             remix.music_trim_sec = silence
             remix.dirty = True
             bump_version()
-            self._json({"message": f"先頭の無音{silence:.2f}秒をカットしました。"
-                                   f"開始位置(拍{beat_of(remix.music_start_sec):g})はそのままです"})
+            self._json({"message": T("先頭の無音{0}秒をカットしました。開始位置(拍{1})はそのままです",
+                                     f"{silence:.2f}", f"{beat_of(remix.music_start_sec):g}")})
 
         elif path == "/api/music_untrim":
             remix.music_trim_sec = 0.0
             remix.dirty = True
             bump_version()
-            self._json({"message": "無音カットを解除しました。音楽ファイルの先頭から鳴ります"})
+            self._json({"message": T("無音カットを解除しました。音楽ファイルの先頭から鳴ります")})
 
         elif path == "/api/music_apply_bpm":
             bpm = music_analysis.get("bpm")
             if not bpm:
-                self._json({"message": "検出されたテンポがありません。先に音楽を読み込んでください"})
+                self._json({"message": T("検出されたテンポがありません。先に音楽を読み込んでください")})
                 return
             push_undo()
             remix.tempo.changes[0].bpm = bpm
             remix.tempo.sort()
             remix.dirty = True
-            self._json({"message": f"開始テンポを{bpm:g}にしました"})
+            self._json({"message": T("開始テンポを{0}にしました", f"{bpm:g}")})
 
         elif path == "/api/music_start":
             if "beat" in q:
                 b = float(q.get("beat", 0))
                 remix.music_start_sec = remix.tempo.beats_to_seconds(b)
-                unit = f"拍{b:g}(約{remix.music_start_sec:.2f}秒)"
+                unit = T("拍{0}(約{1}秒)", f"{b:g}", f"{remix.music_start_sec:.2f}")
             else:
                 remix.music_start_sec = float(q.get("sec", 0))
-                unit = f"{remix.music_start_sec:g}秒(拍{beat_of(remix.music_start_sec):g})"
+                unit = T("{0}秒(拍{1})", f"{remix.music_start_sec:g}", f"{beat_of(remix.music_start_sec):g}")
             remix.dirty = True
             bump_version()
             trim = getattr(remix, "music_trim_sec", 0.0)
-            extra = f"。先頭の無音カット{trim:.2f}秒はそのままです" if trim > 0 else ""
-            self._json({"message": f"音楽開始位置を{unit}にしました{extra}"})
+            extra = T("。先頭の無音カット{0}秒はそのままです", f"{trim:.2f}") if trim > 0 else ""
+            self._json({"message": T("音楽開始位置を{0}にしました", unit) + extra})
 
         elif path == "/api/volume_delete":
             beat = float(q.get("beat", -1))
@@ -1794,7 +1827,7 @@ class Handler(BaseHTTPRequestHandler):
             remix.music_volumes = [m for m in remix.music_volumes
                                    if abs(m.get("beat", 0) - beat) > 1e-6]
             remix.dirty = True
-            self._json({"message": f"拍{beat:g}の音楽音量変更を削除しました"})
+            self._json({"message": T("拍{0}の音楽音量変更を削除しました", f"{beat:g}")})
 
         elif path == "/api/sfxvolume_delete":
             beat = float(q.get("beat", -1))
@@ -1802,7 +1835,7 @@ class Handler(BaseHTTPRequestHandler):
             remix.sfx_volumes = [v for v in getattr(remix, "sfx_volumes", [])
                                  if abs(v.get("beat", 0) - beat) > 1e-6]
             remix.dirty = True
-            self._json({"message": f"拍{beat:g}の効果音音量変更を削除しました"})
+            self._json({"message": T("拍{0}の効果音音量変更を削除しました", f"{beat:g}")})
 
         elif path == "/api/sfxvolume":
             vol = int(float(q.get("vol", 100)))
@@ -1814,13 +1847,13 @@ class Handler(BaseHTTPRequestHandler):
                 remix.sfx_volumes.append({"beat": beat, "volume": vol})
             remix.sfx_volumes.sort(key=lambda v: v.get("beat", 0))
             remix.dirty = True
-            self._json({"message": f"拍{beat:g}から効果音の音量を{vol}パーセントにしました"})
+            self._json({"message": T("拍{0}から効果音の音量を{1}パーセントにしました", f"{beat:g}", vol)})
 
         elif path == "/api/sfxvolume_clear":
             push_undo()
             remix.sfx_volumes = []
             remix.dirty = True
-            self._json({"message": "効果音の音量変更をすべて取り消しました"})
+            self._json({"message": T("効果音の音量変更をすべて取り消しました")})
 
         elif path == "/api/volume":
             vol = int(float(q.get("vol", 100)))
@@ -1830,7 +1863,7 @@ class Handler(BaseHTTPRequestHandler):
                                    if abs(m.get("beat", 0) - beat) > 1e-6]
             remix.music_volumes.append({"beat": beat, "width": 0.0, "volume": vol})
             remix.dirty = True
-            self._json({"message": f"拍{beat:g}から音楽音量{vol}%にしました"})
+            self._json({"message": T("拍{0}から音楽音量{1}%にしました", f"{beat:g}", vol)})
 
         elif path == "/api/save":
             import tempfile
@@ -1850,7 +1883,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/autosave_restore":
             found = autosave["found"]
             if not found or not os.path.exists(AUTOSAVE_FILE):
-                self._json({"message": "前回の続きは見つかりませんでした"})
+                self._json({"message": T("前回の続きは見つかりませんでした")})
                 return
             missing = remix.load(AUTOSAVE_FILE)
             warm_music()
@@ -1861,15 +1894,15 @@ class Handler(BaseHTTPRequestHandler):
             bump_version()
             autosave["found"] = None
             autosave["saved_version"] = state_version[0]
-            m = f"前回の続きを復元しました。エンティティ{len(remix.entities)}個"
+            m = T("前回の続きを復元しました。エンティティ{0}個", len(remix.entities))
             if missing:
-                m += f"。{len(missing)}個は見つからずスキップ"
+                m += T("。{0}個は見つからずスキップ", len(missing))
             m += fixed_widths_note()
             self._json({"message": m})
 
         elif path == "/api/autosave_discard":
             autosave_clear()
-            self._json({"message": "前回の続きを消しました"})
+            self._json({"message": T("前回の続きを消しました")})
 
         elif path == "/api/volume_norm":
             on = q.get("on", "1") == "1"
@@ -1879,7 +1912,7 @@ class Handler(BaseHTTPRequestHandler):
             audio.cache_clear()
             preview_cache.clear()
             render_cache["version"] = -1
-            self._json({"message": "GBAのゲームの音量を" + ("上げます" if on else "上げません(素材そのまま)")})
+            self._json({"message": T("GBAのゲームの音量を上げます") if on else T("GBAのゲームの音量を上げません(素材そのまま)")})
 
         elif path == "/api/object_langs":
             # いま選んでいるパターン(オブジェクト)を基準に、その言語版一覧を返す。
@@ -1912,34 +1945,33 @@ class Handler(BaseHTTPRequestHandler):
             branch = q.get("branch", current_branch())
             branch = branch if branch in rv.SFX_BRANCHES else "master"
             if db_setup["state"] != "running":
-                _db_set("running", 0, "準備しています")
+                _db_set("running", 0, T("準備しています"))
                 threading.Thread(target=download_database, args=(branch,), daemon=True).start()
-            self._json({"message": f"効果音データベース{BRANCH_JA[branch]}のダウンロードを始めました。"
-                                   "回線によっては10分以上かかります。"
-                                   "進み具合は読み上げでお知らせします。"})
+            self._json({"message": T("効果音データベース{0}のダウンロードを始めました。回線によっては10分以上かかります。"
+                                     "進み具合は読み上げでお知らせします。", T(BRANCH_JA[branch]))})
 
         elif path == "/api/db_info":
             n = sum(1 for g in db.games.values() if not g.get("_custom"))
             self._json({"branch": current_branch(), "version": db.version, "games": n,
                         "ready": {b: branch_ready(b) for b in rv.SFX_BRANCHES},
-                        "text": f"いま使っている効果音データベース: {BRANCH_JA[current_branch()]}、"
-                                f"第{db.version}版、{n}ゲーム"})
+                        "text": T("いま使っている効果音データベース: {0}、第{1}版、{2}ゲーム",
+                                  T(BRANCH_JA[current_branch()]), db.version, n)})
 
         elif path == "/api/db_switch":
             branch = q.get("branch", "master")
             if branch not in rv.SFX_BRANCHES:
-                self._json({"message": "そのブランチはありません"})
+                self._json({"message": T("そのブランチはありません")})
             elif branch == current_branch():
-                self._json({"message": f"もう{BRANCH_JA[branch]}を使っています"})
+                self._json({"message": T("もう{0}を使っています", T(BRANCH_JA[branch]))})
             elif not branch_ready(branch):
-                self._json({"message": f"{BRANCH_JA[branch]}はまだ取得していません。"
-                                       "「最新にする」で取得してください", "need_download": True})
+                self._json({"message": T("{0}はまだ取得していません。「最新にする」で取得してください", T(BRANCH_JA[branch])),
+                            "need_download": True})
             else:
                 rv.set_sfx_root(rv.sfx_root_for(branch))
                 save_branch(branch)
                 reload_database()
                 n = sum(1 for g in db.games.values() if not g.get("_custom"))
-                self._json({"message": f"{BRANCH_JA[branch]}に切り替えました。第{db.version}版、{n}ゲームです",
+                self._json({"message": T("{0}に切り替えました。第{1}版、{2}ゲームです", T(BRANCH_JA[branch]), db.version, n),
                             "reload": True})
 
         elif path == "/api/db_progress":
@@ -1953,25 +1985,24 @@ class Handler(BaseHTTPRequestHandler):
             csize, cfiles = preview_dir_size()
             notes = []
             if not HAS_FFMPEG:
-                notes.append(
+                notes.append(T(
                     "ffmpegが見つかりません。テンポに合わせて伸縮する効果音は、"
                     "ピッチを保つかわりに再生速度を変える方式(RHRE本家のMac版と同じ)で鳴ります。"
                     "動画の書き出しも使えません。"
-                    "ターミナルで brew install ffmpeg を実行すると本来の音になります。")
+                    "ターミナルで brew install ffmpeg を実行すると本来の音になります。"))
             if db.version >= 0:
-                dbver = f"{BRANCH_JA[current_branch()]}第{db.version}版"
+                dbver = T("{0}第{1}版", T(BRANCH_JA[current_branch()]), db.version)
             else:
-                dbver = "版数不明"
+                dbver = T("版数不明")
             if getattr(db, "missing", False):
-                notes.insert(0, "効果音データベースがまだありません。"
-                                "下の「効果音データベース」の項目からダウンロードしてください。")
+                notes.insert(0, T("効果音データベースがまだありません。"
+                                  "下の「効果音データベース」の項目からダウンロードしてください。"))
             self._json({
                 "db_missing": bool(getattr(db, "missing", False)),
                 "name": APP_NAME, "version": APP_VERSION,
-                "text": f"{APP_NAME} バージョン{APP_VERSION}。{APP_DESC}。"
-                        f"効果音データベース{dbver}、{len(sorted_games())}ゲーム。"
-                        f"試聴キャッシュ{human_size(csize)}({cfiles}ファイル)。"
-                        f"ffmpeg: {'あり' if HAS_FFMPEG else 'なし'}。",
+                "text": T("{0} バージョン{1}。{2}。効果音データベース{3}、{4}ゲーム。試聴キャッシュ{5}({6}ファイル)。ffmpeg: {7}。",
+                          APP_NAME, APP_VERSION, T(APP_DESC), dbver, len(sorted_games()),
+                          human_size(csize), cfiles, T("あり") if HAS_FFMPEG else T("なし")),
                 "notes": notes,
                 "ffmpeg": bool(HAS_FFMPEG),
             })
@@ -1979,8 +2010,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/cache_info":
             total, n = preview_dir_size()
             self._json({"bytes": total, "files": n,
-                        "text": f"試聴キャッシュ {human_size(total)}({n}ファイル)。"
-                                f"上限{human_size(PREVIEW_LIMIT_BYTES)}"})
+                        "text": T("試聴キャッシュ {0}({1}ファイル)。上限{2}",
+                                  human_size(total), n, human_size(PREVIEW_LIMIT_BYTES))})
 
         elif path == "/api/cache_clear":
             preview_cache.clear()
@@ -1997,48 +2028,58 @@ class Handler(BaseHTTPRequestHandler):
                                 pass
             except OSError:
                 pass
-            self._json({"message": f"試聴キャッシュを{human_size(removed)}分消しました。"
-                                   "次の試聴は少し時間がかかります"})
+            self._json({"message": T("試聴キャッシュを{0}分消しました。次の試聴は少し時間がかかります", human_size(removed))})
 
         elif path == "/api/sfx_lang":
             lang = q.get("lang", "ja")
             settings["sfx_lang"] = lang if lang in LANG_JA else "ja"
             save_settings()
             build_variants()
-            self._json({"message": "効果音の言語を" + LANG_JA[settings["sfx_lang"]]
-                        + "版優先にしました。その言語版が無いゲームは日本語版か英語版になります"})
+            self._json({"message": T("効果音の言語を{0}版優先にしました。その言語版が無いゲームは日本語版か英語版になります",
+                                     T(LANG_JA[settings["sfx_lang"]]))})
 
         elif path == "/api/auto_select":
             on = q.get("on", "1") == "1"
             settings["auto_select"] = on
             save_settings()
-            self._json({"message": "カーソル位置のエンティティを自動選択します" if on
-                        else "自動選択をやめました。角括弧キーで選択してください"})
+            self._json({"message": T("カーソル位置のエンティティを自動選択します") if on
+                        else T("自動選択をやめました。角括弧キーで選択してください")})
 
         elif path == "/api/order_mode":
             mode = q.get("mode", "name")
             settings["order_mode"] = "play" if mode == "play" else "name"
             save_settings()
-            self._json({"message": "ゲームを" + ("登場順" if settings["order_mode"] == "play" else "名前順") + "に並べました"})
+            self._json({"message": T("ゲームを登場順に並べました") if settings["order_mode"] == "play" else T("ゲームを名前順に並べました")})
 
         elif path == "/api/show_cues":
             settings["show_cues"] = q.get("on") == "1"
             save_settings()
-            self._json({"message": "単音キューも表示します" if settings["show_cues"] else "パターンだけを表示します"})
+            self._json({"message": T("単音キューも表示します") if settings["show_cues"] else T("パターンだけを表示します")})
 
         elif path == "/api/name_lang":
             lang = q.get("lang", "ja")
             settings["name_lang"] = "en" if lang == "en" else "ja"
             save_settings()
-            save = "英語" if settings["name_lang"] == "en" else "日本語"
-            self._json({"message": f"ゲーム名を{save}表示にしました"})
+            self._json({"message": T("ゲーム名を英語表示にしました") if settings["name_lang"] == "en"
+                        else T("ゲーム名を日本語表示にしました")})
+
+        elif path == "/api/i18n":
+            self._json({"lang": settings.get("ui_lang", "ja"),
+                        "table": I18N_EN if settings.get("ui_lang") == "en" else {}})
+
+        elif path == "/api/ui_lang":
+            lang = "en" if q.get("lang") == "en" else "ja"
+            settings["ui_lang"] = lang
+            settings["name_lang"] = lang
+            save_settings()
+            self._json({"message": T("画面の言語を英語にしました") if lang == "en" else T("画面の言語を日本語にしました")})
 
         elif path == "/api/new":
             globals()["remix"] = Remix(db)
             undo_stack.clear()
             redo_stack.clear()
             bump_version()
-            self._json({"message": "新規リミックス。テンポ120から始まります"})
+            self._json({"message": T("新規リミックス。テンポ120から始まります")})
 
         else:
             self._send(404, b"not found", "text/plain")
@@ -2057,49 +2098,49 @@ class Handler(BaseHTTPRequestHandler):
                     bump_version()
                     buf = audio.music_audio(remix)
                     if buf is None:
-                        self._json({"message": "この音楽ファイルはデコードできませんでした"})
+                        self._json({"message": T("この音楽ファイルはデコードできませんでした")})
                     else:
                         silence = detect_leading_silence(buf)
                         bpm, conf = detect_bpm(buf, start_sec=silence)
                         music_analysis["silence"] = silence
                         music_analysis["bpm"] = bpm
                         music_analysis["conf"] = conf
-                        msg = f"音楽を読み込みました。{remix.music_name}、{len(buf) / SAMPLE_RATE:.1f}秒。"
+                        msg = T("音楽を読み込みました。{0}、{1}秒。", remix.music_name, f"{len(buf) / SAMPLE_RATE:.1f}")
                         if silence >= 0.05:
-                            msg += f"先頭に{silence:.2f}秒の無音があります。"
+                            msg += T("先頭に{0}秒の無音があります。", f"{silence:.2f}")
                         else:
-                            msg += "先頭の無音はほぼありません。"
+                            msg += T("先頭の無音はほぼありません。")
                         if bpm:
-                            msg += f"推定テンポは{bpm:g}です。下のボタンで適用できます。"
+                            msg += T("推定テンポは{0}です。下のボタンで適用できます。", f"{bpm:g}")
                         else:
-                            msg += "テンポは検出できませんでした。"
+                            msg += T("テンポは検出できませんでした。")
                         # RHREはmp3・ogg・wavしか読めない。そのまま入れると相手側で開けないので知らせる
                         if os.path.splitext(remix.music_name or "")[1].lower() not in RHRE_MUSIC_EXTS:
-                            msg += ("この形式はRHREやRHREfreshでは開けないので、"
-                                    "保存するときにmp3へ変換して入れます。")
+                            msg += T("この形式はRHREやRHREfreshでは開けないので、"
+                                     "保存するときにmp3へ変換して入れます。")
                         self._json({"message": msg})
 
                 elif path == "/api/paste":
                     nodes = editing.clip_to_nodes(body.decode("utf-8", "replace"))
                     if not nodes:
-                        self._json({"message": "貼り付けられるパターンがありません", "uids": []})
+                        self._json({"message": T("貼り付けられるパターンがありません"), "uids": []})
                     else:
                         beat = snap_beat(q.get("beat", 0))
                         push_undo()
                         added = editing.place_nodes(remix, db, nodes, beat)
                         bump_version()
-                        self._json({"message": f"{len(added)}個を貼り付けました。拍{bshow(beat)}から",
+                        self._json({"message": T("{0}個を貼り付けました。拍{1}から", len(added), bshow(beat)),
                                     "uids": [e.uid for e in added]})
 
                 elif path == "/api/pattern_save":
                     ents = entities_by_uids(q.get("uids"))
                     if not ents:
-                        self._json({"message": "パターンにするエンティティが選択されていません"})
+                        self._json({"message": T("パターンにするエンティティが選択されていません")})
                     else:
                         name = body.decode("utf-8", "replace").strip() or q.get("name", "")
                         pid = editing.save_pattern(name, ents)
-                        self._json({"message": f"{len(ents)}個を保存パターン「{name or '名前なし'}」にしました。"
-                                               "ゲーム一覧の最後の「保存したパターン」から置けます", "id": pid})
+                        self._json({"message": T("{0}個を保存パターン「{1}」にしました。ゲーム一覧の最後の「保存したパターン」から置けます",
+                                                 len(ents), name or T("名前なし")), "id": pid})
 
                 elif path == "/api/open":
                     import tempfile
@@ -2114,9 +2155,9 @@ class Handler(BaseHTTPRequestHandler):
                         undo_stack.clear()
                         redo_stack.clear()
                         bump_version()
-                        m = f"開きました。エンティティ{len(remix.entities)}個"
+                        m = T("開きました。エンティティ{0}個", len(remix.entities))
                         if missing:
-                            m += f"。{len(missing)}個は見つからずスキップ"
+                            m += T("。{0}個は見つからずスキップ", len(missing))
                         m += fixed_widths_note()
                         self._json({"message": m})
                     finally:
@@ -2128,7 +2169,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         except Exception as ex:
             try:
-                self._send(500, json.dumps({"message": "エラー: " + str(ex)}, ensure_ascii=False).encode("utf-8"))
+                self._send(500, json.dumps({"message": T("エラー: ") + str(ex)}, ensure_ascii=False).encode("utf-8"))
             except Exception:
                 pass
 

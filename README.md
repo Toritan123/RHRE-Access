@@ -18,6 +18,7 @@ RHREやRHREfreshのデータベースがすでにあれば、それを使いま�
 ## 使いかた
 
 起動するとブラウザで編集画面が開きます。編集エリアで H キーを押すと、キー操作を読み上げます。
+画面と読み上げは日本語と英語を切り替えられます(アプリの設定の「言語 / Language」)。
 詳しくはアプリに入っている「RemixVoiceの使い方.txt」を見てください。
 
 ## ソースから組み立てる
@@ -37,5 +38,7 @@ GPL-3.0([LICENSE](LICENSE))
 ---
 
 RemixVoice is a macOS editor for Rhythm Heaven custom remixes that works with the keyboard and VoiceOver alone.
-It reads and writes RHRE `.rhre3` files and opens RHREfresh `.rhref` files. The interface is in Japanese.
+It reads and writes RHRE `.rhre3` files and opens RHREfresh `.rhref` files.
+The interface and speech are in English or Japanese (Settings → 言語 / Language; it follows your Mac's language at first).
+Press H in the editing area to hear the keys.
 No Nintendo assets are included; the community sound database is downloaded on first launch. GPL-3.0.

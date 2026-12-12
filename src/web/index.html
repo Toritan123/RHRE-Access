@@ -43,7 +43,7 @@ button { font-size: 1em; }
 <section aria-labelledby="h-timing">
 <h2 id="h-timing">拍とテンポ</h2>
 <p><label>スナップ
-<select id="snap" onchange="ann('スナップを ' + this.selectedOptions[0].textContent + ' にしました')">
+<select id="snap" onchange="ann(T('スナップを {0} にしました', this.selectedOptions[0].textContent))">
 <option value="1">1拍(4分音符)</option>
 <option value="0.5" selected>0.5拍(8分音符)</option>
 <option value="0.3333333333">3分の1拍(三連符)</option>
@@ -183,6 +183,8 @@ button { font-size: 1em; }
 
 <section aria-labelledby="h-pref">
 <h2 id="h-pref">アプリの設定</h2>
+<p><label for="uiLang">言語 / Language</label>
+<select id="uiLang" translate="no" onchange="setUiLang()"><option value="ja">日本語</option><option value="en">English</option></select></p>
 <p><label><input type="checkbox" id="autoSel" onchange="toggleAutoSelect()"> カーソルを合わせたエンティティを自動で選択する</label></p>
 <p><label><input type="checkbox" id="volNorm" onchange="toggleVolNorm()"> GBAのゲームの音量を上げる</label></p>
 
@@ -239,6 +241,47 @@ let stateVersion = 0;
 
 const $ = id => document.getElementById(id);
 
+// ------------------------------------------------ 画面の言語
+// 日本語の文をそのまま書き、英語のときは i18n_en.json の訳を使う。{0} {1} は差し込む値
+let UI_LANG = 'ja';
+let I18N = {};
+function T(text, ...args) {
+  let s = (UI_LANG !== 'ja' && I18N[text] !== undefined) ? I18N[text] : text;
+  return s.replace(/\{(\d+)\}/g, (m, i) => (args[+i] !== undefined ? args[+i] : m));
+}
+// 書いてある文字(見出し、ラベル、ボタン、説明)を英語に置き換える
+function translateDom(root) {
+  if (UI_LANG === 'ja') return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (w.nextNode()) if (!w.currentNode.parentElement.closest('[translate="no"]')) nodes.push(w.currentNode);
+  nodes.forEach(nd => {
+    const t = nd.nodeValue.trim();
+    if (t && I18N[t] !== undefined) nd.nodeValue = nd.nodeValue.replace(t, I18N[t]);
+  });
+  root.querySelectorAll('[aria-label],[title],[placeholder]').forEach(el => {
+    ['aria-label', 'title', 'placeholder'].forEach(a => {
+      const v = el.getAttribute(a);
+      if (v && I18N[v] !== undefined) el.setAttribute(a, I18N[v]);
+    });
+  });
+}
+async function initI18n() {
+  try {
+    const d = await (await fetch('/api/i18n')).json();
+    UI_LANG = d.lang || 'ja';
+    I18N = d.table || {};
+  } catch (e) {}
+  document.documentElement.lang = UI_LANG;
+  if (UI_LANG !== 'ja') { document.title = T(document.title); translateDom(document.body); }
+  if ($('uiLang')) $('uiLang').value = UI_LANG;
+}
+async function setUiLang() {
+  const d = await apiJson('/api/ui_lang?lang=' + $('uiLang').value);
+  ann(d.message);
+  setTimeout(() => location.reload(), 1500);
+}
+
 // アプリとして起動しているときの生存連絡。画面を閉じるとこれが途切れ、サーバーが自分で終わる
 setInterval(() => { fetch('/api/ping').catch(() => {}); }, 15000);
 fetch('/api/ping').catch(() => {});
@@ -254,7 +297,7 @@ function ann(text) {
 
 async function apiJson(path, opts) {
   const r = await fetch(path, opts);
-  if (!r.ok) { ann('エラーが発生しました'); throw new Error(path); }
+  if (!r.ok) { ann(T('エラーが発生しました')); throw new Error(path); }
   return r.json();
 }
 
@@ -292,7 +335,7 @@ async function loadGames() {
     }
     // 使ううえで知っておくべきことがあれば、画面の上のほうに出して読み上げる
     if (d.notes && d.notes.length) {
-      $('startupNotice').textContent = 'お知らせ: ' + d.notes.join(' ');
+      $('startupNotice').textContent = T('お知らせ: ') + d.notes.join(' ');
     }
   }).catch(() => {});
 }
@@ -322,21 +365,21 @@ async function refreshRemix() {
   }
   entities = d.entities;
   if (d.autosave_ago !== undefined && $('autosaveInfo')) {
-    $('autosaveInfo').textContent = (d.autosave_ago < 0) ? '自動保存: まだです'
-      : ('自動保存: ' + (d.autosave_ago < 60 ? Math.round(d.autosave_ago) + '秒前'
-                                             : Math.round(d.autosave_ago / 60) + '分前'));
+    $('autosaveInfo').textContent = (d.autosave_ago < 0) ? T('自動保存: まだです')
+      : (d.autosave_ago < 60 ? T('自動保存: {0}秒前', Math.round(d.autosave_ago))
+                             : T('自動保存: {0}分前', Math.round(d.autosave_ago / 60)));
   }
-  $('musicInfo').textContent = '音楽: ' + d.music;
+  $('musicInfo').textContent = T('音楽: ') + d.music;
   const mkVolList = (elId, arr, delApi, label) => {
     const el = document.getElementById(elId);
     if (!el) return;
     el.innerHTML = '';
     (arr || []).forEach(v => {
       const li = document.createElement('li');
-      li.textContent = `拍${v.beat}から ${v.volume}パーセント `;
+      li.textContent = T('拍{0}から {1}パーセント ', v.beat, v.volume);
       const b = document.createElement('button');
-      b.textContent = '削除';
-      b.setAttribute('aria-label', `削除: 拍${v.beat}の${label}音量変更`);
+      b.textContent = T('削除');
+      b.setAttribute('aria-label', T(label, v.beat));
       b.onclick = async () => {
         const r = await apiJson(delApi + '?beat=' + v.beat);
         ann(r.message); await refreshRemix();
@@ -346,36 +389,36 @@ async function refreshRemix() {
     });
     if (!(arr || []).length) {
       const li = document.createElement('li');
-      li.textContent = '(設定なし)';
+      li.textContent = T('(設定なし)');
       el.appendChild(li);
     }
   };
-  mkVolList('sfxVolList', d.sfx_volumes, '/api/sfxvolume_delete', '効果音');
-  mkVolList('musicVolList', d.music_volumes, '/api/volume_delete', '音楽');
+  mkVolList('sfxVolList', d.sfx_volumes, '/api/sfxvolume_delete', '削除: 拍{0}の効果音音量変更');
+  mkVolList('musicVolList', d.music_volumes, '/api/volume_delete', '削除: 拍{0}の音楽音量変更');
   const tl = $('timesigs');
   if (tl) {
     tl.innerHTML = '';
     (d.time_signatures || []).forEach(t => {
       const li = document.createElement('li');
-      li.textContent = `拍${t.beat}から ${t.divisions}/${t.beatUnit}拍子(${t.measure}小節目から) `;
+      li.textContent = T('拍{0}から {1}/{2}拍子({3}小節目から) ', t.beat, t.divisions, t.beatUnit, t.measure);
       const del = document.createElement('button');
-      del.textContent = '削除';
-      del.setAttribute('aria-label', `削除: 拍${t.beat}の拍子`);
+      del.textContent = T('削除');
+      del.setAttribute('aria-label', T('削除: 拍{0}の拍子', t.beat));
       del.onclick = async () => { ann((await apiJson('/api/timesig_delete?beat=' + t.beat)).message); await refreshRemix(); };
       li.appendChild(del);
       tl.appendChild(li);
     });
-    if (!(d.time_signatures || []).length) { const li = document.createElement('li'); li.textContent = '(拍子の設定なし)'; tl.appendChild(li); }
+    if (!(d.time_signatures || []).length) { const li = document.createElement('li'); li.textContent = T('(拍子の設定なし)'); tl.appendChild(li); }
   }
   if ($('metronomeBox')) $('metronomeBox').checked = !!d.metronome;
   const ol = $('tempos');
   ol.innerHTML = '';
   d.tempos.forEach(t => {
     const li = document.createElement('li');
-    li.textContent = `拍${t.beat}から BPM ${t.bpm}${t.width ? '、' + t.width + '拍かけて変化' : ''}${t.swing||''} `;
+    li.textContent = T('拍{0}から BPM {1}', t.beat, t.bpm) + (t.width ? T('、{0}拍かけて変化', t.width) : '') + (t.swing || '') + ' ';
     const del = document.createElement('button');
-    del.textContent = '削除';
-    del.setAttribute('aria-label', `削除: 拍${t.beat}のテンポ変更`);
+    del.textContent = T('削除');
+    del.setAttribute('aria-label', T('削除: 拍{0}のテンポ変更', t.beat));
     del.onclick = async () => { ann((await apiJson('/api/tempo_delete?beat=' + t.beat)).message); await refreshRemix(); };
     li.appendChild(del);
     ol.appendChild(li);
@@ -403,24 +446,24 @@ function stopPreview() {
 // ------------------------------------------------ 読み上げ文
 function speakObject() {
   const obj = objects[objIndex];
-  if (!obj) { ann('パターンがありません'); return; }
-  ann(`${objIndex + 1}。${obj.name}。${obj.kind}、長さ${obj.dur}拍`);
+  if (!obj) { ann(T('パターンがありません')); return; }
+  ann(T('{0}。{1}。{2}、長さ{3}拍', objIndex + 1, obj.name, obj.kind, obj.dur));
   schedulePreview();
 }
 
 function speakGame() {
   const g = games[gameIndex];
-  ann(`ゲーム ${gameIndex + 1}、${games.length}中。${g.name}。${g.series}`);
+  ann(T('ゲーム {0}、{1}中。{2}。{3}', gameIndex + 1, games.length, g.name, g.series));
 }
 
 // いま選んでいるパターンの言語版を切り替える。
 // 基準はゲーム一覧のカーソルではなくパターン自身。
 async function cycleLanguage(dir) {
   const cur = objects[objIndex];
-  if (!cur) { ann('パターンが選ばれていません'); return; }
+  if (!cur) { ann(T('パターンが選ばれていません')); return; }
   const d = await apiJson('/api/object_langs?id=' + encodeURIComponent(cur.id));
   if (!d.langs || d.langs.length < 2) {
-    ann('このゲームに他の言語版はありません。' + (d.gameName || ''));
+    ann(T('このゲームに他の言語版はありません。') + (d.gameName || ''));
     return;
   }
   const n = d.langs.length;
@@ -445,11 +488,11 @@ async function cycleLanguage(dir) {
     if (j >= 0) objIndex = j;
   } else {
     // アイドルDSやだいスキRAPのように、言語ごとにキューの名前が違うゲーム
-    note = '。この言語版に同じパターンはありません';
+    note = T('。この言語版に同じパターンはありません');
     if (objIndex >= objects.length) objIndex = objects.length - 1;
     if (objIndex < 0) objIndex = 0;
   }
-  ann(`${target.label}版。${i + 1}、${n}中。${target.gameName}${note}。`
+  ann(T('{0}版。{1}、{2}中。{3}', target.label, i + 1, n, target.gameName) + note + T('。')
       + ((objects[objIndex] || {}).name || ''));
   schedulePreview();
 }
@@ -457,7 +500,7 @@ async function cycleLanguage(dir) {
 // 置いたエンティティの言語版を切り替える(コントロール+L)
 async function cycleEntityLanguage(dir) {
   if (selEntity < 0 || selEntity >= entities.length) {
-    ann('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください');
+    ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください'));
     return;
   }
   const e = entities[selEntity];
@@ -512,7 +555,7 @@ async function startDbDownload(branch) {
       setTimeout(() => location.reload(), 2500);
     } else if (p.state === 'error') {
       clearInterval(dbTimer);
-      ann('ダウンロードに失敗しました。' + (p.error || '') + ' もう一度お試しください。');
+      ann(T('ダウンロードに失敗しました。') + (p.error || '') + T(' もう一度お試しください。'));
       if (btn) btn.disabled = false;
     }
   }, 1500);
@@ -539,12 +582,12 @@ async function setSfxLang() {
 }
 
 function speakEntity() {
-  if (selEntity < 0 || selEntity >= entities.length) { ann('エンティティが選択されていません'); return; }
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません')); return; }
   const e = entities[selEntity];
-  const pitch = e.semitone ? `、半音${e.semitone > 0 ? '+' : ''}${e.semitone}` : '';
-  const stop = e.stop ? '、終わりで音を止める' : '';
-  const vol = (e.volume !== undefined && e.volume !== 100) ? `、音量${e.volume}パーセント` : '';
-  ann(`エンティティ${selEntity + 1}、${entities.length}中。拍${e.beat}、トラック${e.track}。${e.game} の ${e.name}、長さ${e.width}拍${pitch}${vol}${stop}`);
+  const pitch = e.semitone ? T('、半音{0}', (e.semitone > 0 ? '+' : '') + e.semitone) : '';
+  const stop = e.stop ? T('、終わりで音を止める') : '';
+  const vol = (e.volume !== undefined && e.volume !== 100) ? T('、音量{0}パーセント', e.volume) : '';
+  ann(T('エンティティ{0}、{1}中。拍{2}、トラック{3}。{4} の {5}、長さ{6}拍', selEntity + 1, entities.length, e.beat, e.track, e.game, e.name, e.width) + pitch + vol + stop);
 }
 
 // ------------------------------------------------ カーソル位置のエンティティ
@@ -563,7 +606,7 @@ function entitiesAtCursor() {
 
 // カーソルの読み上げ。自動選択がオンなら、乗っているエンティティを選んで一緒に読む
 function annCursor(prefix) {
-  const base = (prefix || '') + '拍' + say3(cursorBeat);
+  const base = (prefix || '') + T('拍{0}', say3(cursorBeat));
   if (!autoSelect) { ann(base); return; }
   const hit = entitiesAtCursor();
   if (!hit.length) {
@@ -574,26 +617,26 @@ function annCursor(prefix) {
   // すでに選んでいるものがカーソル下にあるなら、それを保つ
   let pick = hit.indexOf(selEntity) >= 0 ? selEntity : hit[0];
   selEntity = pick;
-  ann(base + '。' + entityBrief(pick) + (hit.length > 1 ? `、重なり${hit.length}個` : ''));
+  ann(base + T('。') + entityBrief(pick) + (hit.length > 1 ? T('、重なり{0}個', hit.length) : ''));
 }
 
 function entityBrief(i) {
   const e = entities[i];
-  const mid = (cursorBeat > e.beat + 1e-6) ? 'の途中' : '';
-  const pitch = e.semitone ? `、半音${e.semitone > 0 ? '+' : ''}${e.semitone}` : '';
-  const vol = (e.volume !== undefined && e.volume !== 100) ? `、音量${e.volume}` : '';
-  return `${e.name}${mid}、トラック${e.track}${pitch}${vol}`;
+  const mid = (cursorBeat > e.beat + 1e-6) ? T('の途中') : '';
+  const pitch = e.semitone ? T('、半音{0}', (e.semitone > 0 ? '+' : '') + e.semitone) : '';
+  const vol = (e.volume !== undefined && e.volume !== 100) ? T('、音量{0}', e.volume) : '';
+  return e.name + mid + T('、トラック{0}', e.track) + pitch + vol;
 }
 
 // 重なっているエンティティを切り替える(シフト+上下矢印)
 function cycleAtCursor(dir) {
   const hit = entitiesAtCursor();
-  if (!hit.length) { ann('カーソル位置にエンティティがありません'); return; }
-  if (hit.length === 1) { selEntity = hit[0]; ann('重なりなし。' + entityBrief(hit[0])); return; }
+  if (!hit.length) { ann(T('カーソル位置にエンティティがありません')); return; }
+  if (hit.length === 1) { selEntity = hit[0]; ann(T('重なりなし。') + entityBrief(hit[0])); return; }
   let at = hit.indexOf(selEntity);
   if (at < 0) at = 0; else at = (at + dir + hit.length) % hit.length;
   selEntity = hit[at];
-  ann(`${at + 1}、${hit.length}中。` + entityBrief(selEntity));
+  ann(T('{0}、{1}中。', at + 1, hit.length) + entityBrief(selEntity));
 }
 
 // 読み上げずにカーソル位置へ選択を合わせ直す(削除や元に戻すのあと)
@@ -611,7 +654,7 @@ function selectEntity(i) {
 }
 
 async function entVolume(delta) {
-  if (selEntity < 0 || selEntity >= entities.length) { ann('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください'); return; }
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
   const e = entities[selEntity];
   const d = await apiJson('/api/entvolume?index=' + e.index + '&delta=' + delta);
   await refreshRemix();
@@ -619,7 +662,7 @@ async function entVolume(delta) {
 }
 
 async function toggleStopAtEnd() {
-  if (selEntity < 0 || selEntity >= entities.length) { ann('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください'); return; }
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
   const e = entities[selEntity];
   const d = await apiJson('/api/stopatend?index=' + e.index);
   await refreshRemix();
@@ -627,7 +670,7 @@ async function toggleStopAtEnd() {
 }
 
 async function pitchEntity(delta) {
-  if (selEntity < 0 || selEntity >= entities.length) { ann('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください'); return; }
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
   const e = entities[selEntity];
   const d = await apiJson(`/api/pitch?index=${e.index}&delta=${delta}`);
   await refreshRemix();
@@ -650,13 +693,13 @@ async function jumpSeries(dir) {
   objIndex = 0;
   await reloadObjects();
   const g = games[gameIndex];
-  ann(`${g.series}。${g.name}`);
+  ann(g.series + T('。') + g.name);
 }
 
 // ------------------------------------------------ 操作
 async function placeCurrent() {
   const obj = objects[objIndex];
-  if (!obj) { ann('パターンが選ばれていません'); return; }
+  if (!obj) { ann(T('パターンが選ばれていません')); return; }
   const d = await apiJson(`/api/place?id=${encodeURIComponent(obj.id)}&beat=${cursorBeat}`);
   await refreshRemix();
   selEntity = d.index;
@@ -664,7 +707,7 @@ async function placeCurrent() {
 }
 
 async function resizeEntity(dw) {
-  if (selEntity < 0 || selEntity >= entities.length) { ann('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください'); return; }
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
   const e = entities[selEntity];
   const d = await apiJson(`/api/resize?index=${e.index}&dwidth=${dw}`);
   await refreshRemix();
@@ -672,7 +715,7 @@ async function resizeEntity(dw) {
 }
 
 async function nudgeEntity(dbeat, dtrack) {
-  if (selEntity < 0 || selEntity >= entities.length) { ann('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください'); return; }
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
   const e = entities[selEntity];
   const d = await apiJson(`/api/nudge?index=${e.index}&dbeat=${dbeat}&dtrack=${dtrack}`);
   await refreshRemix();
@@ -683,7 +726,7 @@ async function nudgeEntity(dbeat, dtrack) {
 }
 
 async function deleteEntity() {
-  if (selEntity < 0 || selEntity >= entities.length) { ann('エンティティが選択されていません'); return; }
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません')); return; }
   const e = entities[selEntity];
   const d = await apiJson('/api/delete?index=' + e.index);
   await refreshRemix();
@@ -698,8 +741,8 @@ async function playFromCursor() {
   // 最後までを一度に作らず、プレイヤーが読みに来たところだけその場で作る(長い曲でもすぐ鳴る)
   const metro = $('metronomeBox') && $('metronomeBox').checked ? 1 : 0;
   player.src = '/api/stream?from=' + cursorBeat + '&metro=' + metro + '&v=' + stateVersion + '&t=' + Date.now();
-  try { await player.play(); playing = true; ann('再生中。スペースで停止'); }
-  catch (e) { ann('再生できませんでした'); }
+  try { await player.play(); playing = true; ann(T('再生中。スペースで停止')); }
+  catch (e) { ann(T('再生できませんでした')); }
   player.onended = () => { playing = false; };
 }
 
@@ -707,14 +750,14 @@ function stopPlayback() {
   const player = $('player');
   player.pause(); player.currentTime = 0;
   playing = false;
-  ann('停止。カーソルは拍' + say3(cursorBeat));
+  ann(T('停止。カーソルは拍{0}', say3(cursorBeat)));
 }
 
 async function undo() { const d = await apiJson('/api/undo'); await refreshRemix(); if (selEntity >= entities.length) selEntity = entities.length - 1; syncSelectionToCursor(); ann(d.message); }
 async function redo() { const d = await apiJson('/api/redo'); await refreshRemix(); if (selEntity >= entities.length) selEntity = entities.length - 1; syncSelectionToCursor(); ann(d.message); }
 
 function speakStatus() {
-  apiJson('/api/status').then(d => ann(d.message + `。カーソルは拍${say3(cursorBeat)}`));
+  apiJson('/api/status').then(d => ann(d.message + T('。カーソルは拍{0}', say3(cursorBeat))));
 }
 
 const HELP = 'キー一覧。上下矢印、パターンを選択して自動試聴。シフトと左右矢印、ゲームを切り替え。' +
@@ -758,8 +801,8 @@ $('editor').addEventListener('keydown', async ev => {
   else if (k === 'ArrowUp' && shift) { handled(); cycleAtCursor(-1); }
   else if (k === 'Enter') { handled(); stopPreview(); await placeCurrent(); }
   else if (k === ' ') { handled(); stopPreview(); await playFromCursor(); }
-  else if (k === '[') { handled(); if (!entities.length) { ann('エンティティがありません'); } else { selectEntity(selEntity <= 0 ? entities.length - 1 : selEntity - 1); } }
-  else if (k === ']') { handled(); if (!entities.length) { ann('エンティティがありません'); } else { selectEntity((selEntity + 1) % entities.length); } }
+  else if (k === '[') { handled(); if (!entities.length) { ann(T('エンティティがありません')); } else { selectEntity(selEntity <= 0 ? entities.length - 1 : selEntity - 1); } }
+  else if (k === ']') { handled(); if (!entities.length) { ann(T('エンティティがありません')); } else { selectEntity((selEntity + 1) % entities.length); } }
   else if (k === ',' && ctrl) { handled(); await resizeEntity(-snap); }
   else if (k === '.' && ctrl) { handled(); await resizeEntity(snap); }
   else if (k === ',' && !shift) { handled(); await nudgeEntity(-snap, 0); }
@@ -780,13 +823,13 @@ $('editor').addEventListener('keydown', async ev => {
   else if (k.toLowerCase() === 'p') { handled(); speakObject(); }
   else if (k.toLowerCase() === 'g') { handled(); speakEntity(); }
   else if (k.toLowerCase() === 'i') { handled(); speakStatus(); }
-  else if (k.toLowerCase() === 'h' || k === '?') { handled(); ann(HELP); }
+  else if (k.toLowerCase() === 'h' || k === '?') { handled(); ann(T(HELP)); }
   else if (k.toLowerCase() === 'b') { handled(); cursorBeat = 0; annCursor(); }
-  else if (k.toLowerCase() === 'e') { handled(); apiJson('/api/status').then(d => { cursorBeat = d.end; annCursor('最後。'); }); }
+  else if (k.toLowerCase() === 'e') { handled(); apiJson('/api/status').then(d => { cursorBeat = d.end; annCursor(T('最後。')); }); }
 });
 
 $('editor').addEventListener('focus', () => {
-  ann('編集エリア。上下矢印でパターン選択、Hでキー一覧。現在のゲームは ' + (games[gameIndex] ? games[gameIndex].name : '読み込み中'));
+  ann(T('編集エリア。上下矢印でパターン選択、Hでキー一覧。現在のゲームは {0}', games[gameIndex] ? games[gameIndex].name : T('読み込み中')));
 });
 
 // ------------------------------------------------ フォーム類
@@ -841,7 +884,7 @@ async function addTempo(ev) {
 async function uploadMusic() {
   const f = $('musicFile').files[0];
   if (!f) return;
-  ann('音楽を読み込み中...');
+  ann(T('音楽を読み込み中...'));
   const r = await fetch('/api/music?name=' + encodeURIComponent(f.name), {method: 'POST', body: await f.arrayBuffer()});
   ann((await r.json()).message); await refreshRemix();
 }
@@ -885,18 +928,18 @@ function fileNameParam() {
 function saveRemix() {
   location.href = '/api/save?t=' + Date.now() + fileNameParam();
   const n = (document.getElementById('fileName')||{}).value || 'remix';
-  ann(n + '.rhre3 をダウンロードしました');
+  ann(T('{0}.rhre3 をダウンロードしました', n));
 }
 function exportAudio() {
   const n = (document.getElementById('fileName')||{}).value || 'remix';
   const fmt = (document.getElementById('exportFormat')||{}).value || 'wav';
-  ann(n + '.' + fmt + ' を書き出し中。お待ちください');
+  ann(T('{0} を書き出し中。お待ちください', n + '.' + fmt));
   location.href = '/api/export?format=' + fmt + '&t=' + Date.now() + fileNameParam();
 }
 function exportVideo() {
   const fname = (document.getElementById('fileName')||{}).value || '';
   const title = ((document.getElementById('videoTitle')||{}).value || '') || fname;
-  ann((fname || 'remix') + '.mp4 を作成中です。音の長さによっては少し時間がかかります...');
+  ann(T('{0}.mp4 を作成中です。音の長さによっては少し時間がかかります...', fname || 'remix'));
   location.href = '/api/export_video?title=' + encodeURIComponent(title) + '&t=' + Date.now() + fileNameParam();
 }
 
@@ -909,23 +952,23 @@ async function openRemix() {
 
 function showAutosaveFound(a) {
   if (!a) return;
-  const t = '前回の続きが残っています。' + a.when + '、エンティティ' + a.entities + '個'
-          + (a.name ? '、ファイル名' + a.name : '') + '。復元しますか。'
-          + 'このページの上のほうにある「前回の続きを復元する」ボタンで戻せます。';
+  const t = T('前回の続きが残っています。{0}、エンティティ{1}個', a.when, a.entities)
+          + (a.name ? T('、ファイル名{0}', a.name) : '') + T('。復元しますか。')
+          + T('このページの上のほうにある「前回の続きを復元する」ボタンで戻せます。');
   $('recoverInfo').textContent = t;
   $('recoverSec').hidden = false;
   setTimeout(() => ann(t), 1200);
 }
 
 async function restoreAutosave() {
-  if (!confirm('前回の続きを復元します。いま開いている内容は置き換わります。よろしいですか?')) return;
+  if (!confirm(T('前回の続きを復元します。いま開いている内容は置き換わります。よろしいですか?'))) return;
   ann((await apiJson('/api/autosave_restore')).message);
   $('recoverSec').hidden = true;
   await refreshRemix();
 }
 
 async function discardAutosave() {
-  if (!confirm('前回の続きの控えを消します。よろしいですか?')) return;
+  if (!confirm(T('前回の続きの控えを消します。よろしいですか?'))) return;
   ann((await apiJson('/api/autosave_discard')).message);
   $('recoverSec').hidden = true;
 }
@@ -947,7 +990,7 @@ async function deleteTimeSig() {
 
 async function setSubtitleText() {
   const e = entities[selEntity];
-  if (!e || !e.text) { ann('字幕が選ばれていません。編集エリアで字幕にカーソルを合わせてください'); return; }
+  if (!e || !e.text) { ann(T('字幕が選ばれていません。編集エリアで字幕にカーソルを合わせてください')); return; }
   const d = await apiJson('/api/entity_text?uid=' + e.uid + '&text=' + encodeURIComponent($('subtitleText').value));
   ann(d.message);
   await refreshRemix();
@@ -958,7 +1001,7 @@ async function savePatternFromForm() {
   const V = window.RemixVoiceVisual;
   const uids = V ? [...V.selUids] : [];
   if (!uids.length && selEntity >= 0 && entities[selEntity]) uids.push(entities[selEntity].uid);
-  if (!uids.length) { ann('パターンにするエンティティが選ばれていません。編集エリアでKキーを使って選んでください'); return; }
+  if (!uids.length) { ann(T('パターンにするエンティティが選ばれていません。編集エリアでKキーを使って選んでください')); return; }
   const name = $('patternName').value.trim();
   const d = await apiJson('/api/pattern_save?uids=' + uids.join(','), { method: 'POST', body: name });
   ann(d.message);
@@ -968,11 +1011,11 @@ async function savePatternFromForm() {
 }
 
 async function newRemix() {
-  if (!confirm('リミックスを全部消去します。よろしいですか?')) return;
+  if (!confirm(T('リミックスを全部消去します。よろしいですか?'))) return;
   ann((await apiJson('/api/new')).message); await refreshRemix();
 }
 
-loadGames().then(() => { ann('準備完了。' + games.length + 'ゲーム。編集エリアにフォーカスして操作してください。'); });
+initI18n().then(loadGames).then(() => { ann(T('準備完了。{0}ゲーム。編集エリアにフォーカスして操作してください。', games.length)); });
 </script>
 <script src="/web/visual.js"></script>
 </body>
