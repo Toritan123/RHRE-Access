@@ -73,5 +73,5 @@ python3 webapp/tools/devserver.py 8790
 - **動画**: いまは「Mac・Windows・Linux 版で書き出してください」と読み上げます。
   WebCodecs の `VideoEncoder`(H.264)、`AudioEncoder`(AAC)、mp4-muxer の組み合わせで作れます。
   OffscreenCanvas に `web/visual.js` の画面を描くことになります。Chrome と Edge では動きます。Safari は AAC の書き出しが未対応の版があります。
-- **Safari**: 効果音は自前のデコーダーで読むので、Safari でも Python 版と同じ音になるはずです(Safari での確認は `tools/check.html` で)。
+- **Safari**: 効果音は自前のデコーダーで読むので、Safari でも Python 版と同じ音になります(Safari 27.0.1 で効果音30個が完全に一致。Safari 自身の読み込みでは頭が 117〜1082 サンプル欠けていた)。
   MP3 などの音楽ファイルは、まだブラウザの読み込みを使います。
