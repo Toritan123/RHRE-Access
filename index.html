@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>RHRE Access - リズム天国リミックスエディタ</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body { font-family: -apple-system, sans-serif; max-width: 50em; margin: 1em auto; padding: 0 1em; font-size: 1.05em; }
+section { border: 1px solid #999; border-radius: 8px; padding: 0.6em 1em; margin: 1em 0; }
+#editor { border: 3px solid #06c; padding: 1em; border-radius: 8px; }
+#editor:focus { outline: 4px solid #f90; }
+input[type=number], input[type=text] { font-size: 1em; }
+button { font-size: 1em; }
+.row { margin: 0.4em 0; }
+#srmsg { position: absolute; left: -9999px; }
+</style>
+<link rel="stylesheet" href="web/visual.css">
+<!-- ブラウザ版: Python のサーバーの代わりに、ページの中で動く部品 -->
+<script src="js/engine.js"></script>
+<script src="js/zip.js"></script>
+<script src="js/store.js"></script>
+<script src="js/sfxsource.js"></script>
+<script src="js/editing.js"></script>
+<script src="js/server.js"></script>
+<script src="js/vendor/ogg-vorbis-decoder.min.js"></script>
+<script src="js/boot.js"></script>
+<script src="js/player.js"></script>
+</head>
+<body>
+<h1>RHRE Access</h1>
+<div id="srmsg" role="status" aria-live="assertive"></div>
+<p id="startupNotice" role="status">効果音データベースを読み込んでいます</p>
+
+<section id="recoverSec" aria-labelledby="h-recover" hidden>
+<h2 id="h-recover">前回の続き</h2>
+<p id="recoverInfo"></p>
+<p><button onclick="restoreAutosave()">前回の続きを復元する</button>
+<button onclick="discardAutosave()">使わない(消す)</button></p>
+</section>
+
+<div id="editor" tabindex="0" role="application"
+     aria-label="編集エリア。Hでキー操作">
+  <p id="editorState" aria-hidden="true">読み込み中...</p>
+</div>
+
+<section id="dbSetup" aria-labelledby="h-db" hidden>
+<h2 id="h-db">効果音データベース</h2>
+<p>効果音データベースを読み込めませんでした。インターネットにつながっているか確かめてから、下のボタンを押してください。すべての効果音をまとめてダウンロードします(約250MB)。</p>
+<p><button id="dbDownloadBtn" onclick="startDbDownload()">効果音データベースをダウンロード</button></p>
+<p id="dbProgress" role="status" aria-live="polite"></p>
+</section>
+
+<section aria-labelledby="h-timing">
+<h2 id="h-timing">拍とテンポ</h2>
+<p><label>スナップ
+<select id="snap" onchange="ann(T('スナップを {0} にしました', this.selectedOptions[0].textContent))">
+<option value="1">1拍(4分音符)</option>
+<option value="0.5" selected>0.5拍(8分音符)</option>
+<option value="0.3333333333">3分の1拍(三連符)</option>
+<option value="0.25">0.25拍(16分音符)</option>
+<option value="0.1666666667">6分の1拍(16分の三連符)</option>
+</select></label></p>
+
+<h3 id="h-tempo">テンポ</h3>
+<form onsubmit="addTempo(event)">
+<label>BPM <input type="number" id="bpm" value="120" step="0.1" style="width:5em"></label>
+<label>拍 <input type="number" id="tempoBeat" value="0" step="0.25" style="width:5em"></label>
+<label>変化にかける拍数 <input type="number" id="tempoWidth" value="0" step="0.5" min="0" style="width:5em"></label>
+<button type="submit">テンポを設定</button>
+</form>
+
+<h3 id="h-swing">スイング</h3>
+<p><label for="swingRatio">スイングの強さ</label>
+<select id="swingRatio" onchange="setSwing()">
+<option value="50">なし(ストレート)</option>
+<option value="60">弱いスイング</option>
+<option value="67">シャッフル(三連)</option>
+<option value="72">強いスイング</option>
+<option value="75">付点</option>
+</select></p>
+<p><label for="swingDiv">はねる単位</label>
+<select id="swingDiv" onchange="setSwing()">
+<option value="1.0">8分音符ではねる</option>
+<option value="0.5">16分音符ではねる</option>
+</select></p>
+<p><label for="swingBeat">この拍から適用</label>
+<input type="number" id="swingBeat" value="0" step="0.25" style="width:5em">
+<button type="button" onclick="setSwing()">適用</button>
+<button type="button" onclick="clearSwing()">この拍からなしにする</button></p>
+
+<h3 id="h-timesig">拍子</h3>
+<p><label>拍 <input type="number" id="tsBeat" value="0" step="1" min="0" style="width:5em"></label>
+<label>1小節の拍の数 <input type="number" id="tsDiv" value="4" min="1" max="64" style="width:4em"></label>
+<label>音符 <select id="tsUnit">
+<option value="4" selected>4分音符(4)</option><option value="8">8分音符(8)</option><option value="2">2分音符(2)</option><option value="16">16分音符(16)</option></select></label>
+<button type="button" onclick="setTimeSig()">この拍子にする</button>
+<button type="button" onclick="deleteTimeSig()">この拍の拍子を消す</button></p>
+<ol id="timesigs" aria-label="拍子の一覧"></ol>
+
+<h3 id="h-tempolist">テンポとスイングの一覧</h3>
+<ol id="tempos" aria-label="テンポ変更一覧"></ol>
+</section>
+
+<section aria-labelledby="h-music">
+<h2 id="h-music">音楽ファイル</h2>
+<p><label>音楽ファイル <input type="file" id="musicFile" accept="audio/*" onchange="uploadMusic()"></label></p>
+<p id="musicInfo">音楽: なし</p>
+
+<h3 id="h-music-start">鳴り始める位置</h3>
+<p>
+<button type="button" onclick="musicTrim()">先頭の無音を自動カット</button>
+<button type="button" onclick="musicUntrim()">無音カットを解除</button>
+<button type="button" onclick="musicApplyBpm()">検出したテンポを開始テンポに設定</button>
+</p>
+<form onsubmit="setMusicStartBeat(event)">
+<label for="musicStartBeat">音楽開始位置(拍)</label>
+<input type="number" id="musicStartBeat" value="0" step="0.25" style="width:6em">
+<button type="submit">拍で設定</button>
+</form>
+<form onsubmit="setMusicStart(event)">
+<label for="musicStart">音楽開始位置(秒)</label>
+<input type="number" id="musicStart" value="0" step="0.05" style="width:6em">
+<button type="submit">秒で設定</button>
+</form>
+
+<h3 id="h-music-vol">音楽の音量</h3>
+<form onsubmit="addVolume(event)">
+<label for="vol">音量(パーセント)</label>
+<input type="number" id="vol" value="100" min="0" max="200" style="width:5em">
+<label for="volBeat">この拍から</label>
+<input type="number" id="volBeat" value="0" step="0.25" style="width:5em">
+<button type="submit">追加</button>
+</form>
+<ol id="musicVolList" aria-label="音楽の音量変更一覧"></ol>
+</section>
+
+<section aria-labelledby="h-volume">
+<h2 id="h-volume">効果音全体の音量</h2>
+<form onsubmit="addSfxVolume(event)">
+<label for="sfxVol">音量(パーセント)</label>
+<input type="number" id="sfxVol" value="100" min="0" max="200" style="width:5em">
+<label for="sfxVolBeat">この拍から</label>
+<input type="number" id="sfxVolBeat" value="0" step="0.25" style="width:5em">
+<button type="submit">追加</button>
+<button type="button" onclick="clearSfxVolume()">すべて取り消す</button>
+</form>
+<ol id="sfxVolList" aria-label="効果音の音量変更一覧"></ol>
+</section>
+
+<section aria-labelledby="h-play">
+<h2 id="h-play">再生</h2>
+<p><label><input type="checkbox" id="metronomeBox" onchange="setMetronome(this.checked)">
+メトロノーム</label></p>
+<rv-player id="player" controls aria-label="プレイヤー"></rv-player>
+<rv-player id="previewPlayer" aria-hidden="true"></rv-player>
+</section>
+
+<section aria-labelledby="h-multi">
+<h2 id="h-multi">カスタムパターン</h2>
+<p><label for="patternName">パターンの名前</label>
+<input type="text" id="patternName"
+ onkeydown="if (event.key === 'Enter') { event.preventDefault(); savePatternFromForm(); }">
+<button type="button" onclick="savePatternFromForm()">選んでいるものを保存</button></p>
+<h3 id="h-subtitle">字幕</h3>
+<p><label for="subtitleText">字幕の文字</label>
+<input type="text" id="subtitleText" class="wide"
+ onkeydown="if (event.key === 'Enter') { event.preventDefault(); setSubtitleText(); }">
+<button type="button" onclick="setSubtitleText()">決定</button></p>
+</section>
+
+<section aria-labelledby="h-file">
+<h2 id="h-file">保存と書き出し</h2>
+<p><label for="fileName">ファイル名</label>
+<input type="text" id="fileName" class="wide"></p>
+<p>
+<button onclick="saveRemix()">保存</button>
+<label for="exportFormat">音声の形式</label>
+<select id="exportFormat">
+<option value="wav" selected>WAV</option><option value="mp3">MP3</option><option value="ogg">OGG</option></select>
+<button onclick="exportAudio()">音声を書き出す</button>
+</p>
+<p id="autosaveInfo">自動保存: まだです</p>
+
+<h3 id="h-video">動画</h3>
+<p><label for="videoTitle">動画のタイトル</label>
+<input type="text" id="videoTitle" class="wide"></p>
+<p><button onclick="exportVideo()">動画を書き出す</button></p>
+
+<h3 id="h-open">開く・新規</h3>
+<p><label>開く <input type="file" id="openFile" accept=".rhre3,.rhref" onchange="openRemix()"></label></p>
+<p><button onclick="newRemix()">新規リミックス</button></p>
+</section>
+
+<section aria-labelledby="h-pref">
+<h2 id="h-pref">アプリの設定</h2>
+<p><label for="uiLang">言語 / Language</label>
+<select id="uiLang" translate="no" onchange="setUiLang()"><option value="ja">日本語</option><option value="en">English</option></select></p>
+<p><label><input type="checkbox" id="autoSel" onchange="toggleAutoSelect()"> カーソルを合わせたエンティティを自動で選択する</label></p>
+<p><label><input type="checkbox" id="volNorm" onchange="toggleVolNorm()"> GBAのゲームの音量を上げる</label></p>
+
+<h3 id="h-list">一覧</h3>
+<p><label><input type="checkbox" id="showCues" checked onchange="toggleShowCues()"> 単音キューも表示する</label></p>
+<p><label><input type="checkbox" id="engNames" onchange="toggleNameLang()"> ゲーム名を英語で表示する</label></p>
+<p><label><input type="checkbox" id="playOrder" onchange="toggleOrder()"> ゲームを登場順(解禁される順)に並べる</label></p>
+<p><label for="sfxLang">効果音の言語</label>
+<select id="sfxLang" onchange="setSfxLang()">
+<option value="ja">日本語版</option>
+<option value="en">英語版</option>
+<option value="de">ドイツ語版</option>
+<option value="es">スペイン語版</option>
+<option value="fr">フランス語版</option>
+<option value="it">イタリア語版</option>
+<option value="ko">韓国語版</option>
+</select></p>
+
+
+<h3 id="h-custom">カスタム効果音と保存パターン</h3>
+<p>RHRE や RHREfresh のフォルダ(.rhre3 など)、またはカスタム効果音のフォルダ(customSounds)を選ぶと、カスタムのゲームと保存したパターンを使えます。読み込んだものはこのブラウザに残ります。</p>
+<p><label>フォルダを読み込む <input type="file" id="customFolder" webkitdirectory multiple onchange="importCustomFolder()"></label></p>
+<p id="customInfo"></p>
+<p><button onclick="clearCustomFolders()">読み込んだものを消す</button></p>
+
+<h3 id="h-cache">ダウンロードした効果音</h3>
+<p>効果音は使うときにインターネットから取得して、このブラウザに残します。次からはそれを使います。</p>
+<p id="cacheInfo" aria-live="polite">ダウンロードした効果音: 調べています</p>
+<p>
+<button onclick="showCacheInfo()">大きさを調べる</button>
+<button onclick="clearCache()">削除</button>
+</p>
+
+<h3 id="h-dbupdate">効果音データベースの更新</h3>
+<p id="dbInfo">読み込み中...</p>
+<fieldset>
+<legend>使う効果音データベース</legend>
+<label><input type="radio" name="dbBranch" value="master" onchange="switchDbBranch(this.value)"> 安定版(master)</label>
+<label><input type="radio" name="dbBranch" value="dev" onchange="switchDbBranch(this.value)"> 開発版(dev)</label>
+</fieldset>
+<p>効果音データベースは、開くたびに最新の版を確かめます。インターネットにつながらないところでも使いたいときは、すべての効果音を先にダウンロードしておけます(約250MB)。</p>
+<p><button onclick="startDbDownload(selectedDbBranch())">すべての効果音をダウンロードする</button></p>
+<p id="dbUpdateProgress" role="status" aria-live="polite"></p>
+
+<h3 id="h-about">このアプリについて</h3>
+<p id="aboutInfo">読み込み中...</p>
+</section>
+
+<script>
+// ------------------------------------------------ 状態
+let games = [];          // [{id, name, series}]
+let gameIndex = 0;
+let objects = [];        // 現在のゲームのパターン一覧 [{id, name, kind, dur}]
+let objIndex = 0;
+let cursorBeat = 0;
+let entities = [];       // サーバーの一覧キャッシュ
+let selEntity = -1;      // 選択中エンティティ(entities内index)
+let autoSelect = true;   // カーソル位置のエンティティを自動選択するか
+let previewTimer = null;
+let playing = false;
+let stateVersion = 0;
+
+const $ = id => document.getElementById(id);
+
+// ------------------------------------------------ 画面の言語
+// 日本語の文をそのまま書き、英語のときは i18n_en.json の訳を使う。{0} {1} は差し込む値
+let UI_LANG = 'ja';
+let I18N = {};
+function T(text, ...args) {
+  let s = (UI_LANG !== 'ja' && I18N[text] !== undefined) ? I18N[text] : text;
+  return s.replace(/\{(\d+)\}/g, (m, i) => (args[+i] !== undefined ? args[+i] : m));
+}
+// 書いてある文字(見出し、ラベル、ボタン、説明)を英語に置き換える
+function translateDom(root) {
+  if (UI_LANG === 'ja') return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (w.nextNode()) if (!w.currentNode.parentElement.closest('[translate="no"]')) nodes.push(w.currentNode);
+  nodes.forEach(nd => {
+    const t = nd.nodeValue.trim();
+    if (t && I18N[t] !== undefined) nd.nodeValue = nd.nodeValue.replace(t, I18N[t]);
+  });
+  root.querySelectorAll('[aria-label],[title],[placeholder]').forEach(el => {
+    ['aria-label', 'title', 'placeholder'].forEach(a => {
+      const v = el.getAttribute(a);
+      if (v && I18N[v] !== undefined) el.setAttribute(a, I18N[v]);
+    });
+  });
+}
+async function initI18n() {
+  try {
+    const d = await (await fetch('/api/i18n')).json();
+    UI_LANG = d.lang || 'ja';
+    I18N = d.table || {};
+  } catch (e) {}
+  document.documentElement.lang = UI_LANG;
+  if (UI_LANG !== 'ja') { document.title = T(document.title); translateDom(document.body); }
+  if ($('uiLang')) $('uiLang').value = UI_LANG;
+}
+async function setUiLang() {
+  const d = await apiJson('/api/ui_lang?lang=' + $('uiLang').value);
+  ann(d.message);
+  setTimeout(() => location.reload(), 1500);
+}
+
+// アプリとして起動しているときの生存連絡。画面を閉じるとこれが途切れ、サーバーが自分で終わる
+setInterval(() => { fetch('/api/ping').catch(() => {}); }, 15000);
+fetch('/api/ping').catch(() => {});
+const snapVal = () => parseFloat($('snap').value);
+
+function ann(text) {
+  // VoiceOverに即時読み上げさせる(ユーザーのVoiceOver速度で読まれます)
+  const el = $('srmsg');
+  el.textContent = '';
+  setTimeout(() => { el.textContent = text; }, 30);
+  $('editorState').textContent = text;
+}
+
+async function apiJson(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) { ann(T('エラーが発生しました')); throw new Error(path); }
+  return r.json();
+}
+
+// 拍は48分の1のマス目に合わせる(1/3を足しても0.999のようにずれない)
+function fmt(n) { return Math.round(n * 48) / 48; }
+function say3(n) { return Math.round(n * 1000) / 1000; }
+
+// ------------------------------------------------ データ取得
+async function loadGames() {
+  const d = await apiJson('/api/games');
+  games = d.games;
+  // 言語を切り替えても元の名前に戻せるように、言語表記なしの名前を覚えておく
+  games.forEach(g => { g.baseName = g.name; });
+  document.getElementById('engNames').checked = (d.name_lang === 'en');
+  document.getElementById('playOrder').checked = (d.order_mode === 'play');
+  $('showCues').checked = (d.show_cues !== false);
+  document.getElementById('volNorm').checked = (d.volume_normalize !== false);
+  autoSelect = (d.auto_select !== false);
+  document.getElementById('autoSel').checked = autoSelect;
+  document.getElementById('sfxLang').value = d.sfx_lang || 'ja';
+  // ファイルをダブルクリックして開いたときは、その名前を保存欄に入れておく
+  if (d.opened_name && !$('fileName').value) $('fileName').value = d.opened_name;
+  showAutosaveFound(d.autosave);
+  await reloadObjects();
+  await refreshRemix();
+  apiJson('/api/cache_info').then(d => { $('cacheInfo').textContent = d.text; }).catch(() => {});
+  showDbInfo();
+  if ($('customInfo')) $('customInfo').textContent = RV.server.folderInfo();
+  apiJson('/api/about').then(d => {
+    $('aboutInfo').textContent = d.text;
+    // 効果音データベースがまだ無いときは、取得の案内を前に出す
+    if (d.db_missing) {
+      $('dbSetup').hidden = false;
+      $('dbSetup').scrollIntoView();
+      $('dbDownloadBtn').focus();
+    }
+    // 使ううえで知っておくべきことがあれば、画面の上のほうに出して読み上げる
+    if (d.notes && d.notes.length) {
+      $('startupNotice').textContent = T('お知らせ: ') + d.notes.join(' ');
+    }
+  }).catch(() => {});
+}
+
+async function toggleShowCues() {
+  const d = await apiJson('/api/show_cues?on=' + ($('showCues').checked ? 1 : 0));
+  await reloadObjects();
+  ann(d.message);
+}
+
+async function reloadObjects() {
+  if (!(gameIndex >= 0 && gameIndex < games.length)) gameIndex = 0;
+  const g = games[gameIndex];
+  const d = await apiJson('/api/objects?game=' + encodeURIComponent(g.id) +
+                          '&cues=' + ($('showCues').checked ? 1 : 0) + '&beat=' + cursorBeat);
+  objects = d.objects;
+  objIndex = Math.min(objIndex, objects.length - 1);
+  if (objIndex < 0) objIndex = 0;
+}
+
+async function refreshRemix() {
+  const d = await apiJson('/api/list');
+  stateVersion = d.version || 0;
+  if (document.getElementById('swingRatio')) {
+    document.getElementById('swingRatio').value = String(d.swing_ratio || 50);
+    document.getElementById('swingDiv').value = (d.swing_div === 0.5) ? '0.5' : '1.0';
+  }
+  entities = d.entities;
+  if (d.autosave_ago !== undefined && $('autosaveInfo')) {
+    $('autosaveInfo').textContent = (d.autosave_ago < 0) ? T('自動保存: まだです')
+      : (d.autosave_ago < 60 ? T('自動保存: {0}秒前', Math.round(d.autosave_ago))
+                             : T('自動保存: {0}分前', Math.round(d.autosave_ago / 60)));
+  }
+  $('musicInfo').textContent = T('音楽: ') + d.music;
+  const mkVolList = (elId, arr, delApi, label) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.innerHTML = '';
+    (arr || []).forEach(v => {
+      const li = document.createElement('li');
+      li.textContent = T('拍{0}から {1}パーセント ', v.beat, v.volume);
+      const b = document.createElement('button');
+      b.textContent = T('削除');
+      b.setAttribute('aria-label', T(label, v.beat));
+      b.onclick = async () => {
+        const r = await apiJson(delApi + '?beat=' + v.beat);
+        ann(r.message); await refreshRemix();
+      };
+      li.appendChild(b);
+      el.appendChild(li);
+    });
+    if (!(arr || []).length) {
+      const li = document.createElement('li');
+      li.textContent = T('(設定なし)');
+      el.appendChild(li);
+    }
+  };
+  mkVolList('sfxVolList', d.sfx_volumes, '/api/sfxvolume_delete', '削除: 拍{0}の効果音音量変更');
+  mkVolList('musicVolList', d.music_volumes, '/api/volume_delete', '削除: 拍{0}の音楽音量変更');
+  const tl = $('timesigs');
+  if (tl) {
+    tl.innerHTML = '';
+    (d.time_signatures || []).forEach(t => {
+      const li = document.createElement('li');
+      li.textContent = T('拍{0}から {1}/{2}拍子({3}小節目から) ', t.beat, t.divisions, t.beatUnit, t.measure);
+      const del = document.createElement('button');
+      del.textContent = T('削除');
+      del.setAttribute('aria-label', T('削除: 拍{0}の拍子', t.beat));
+      del.onclick = async () => { ann((await apiJson('/api/timesig_delete?beat=' + t.beat)).message); await refreshRemix(); };
+      li.appendChild(del);
+      tl.appendChild(li);
+    });
+    if (!(d.time_signatures || []).length) { const li = document.createElement('li'); li.textContent = T('(拍子の設定なし)'); tl.appendChild(li); }
+  }
+  if ($('metronomeBox')) $('metronomeBox').checked = !!d.metronome;
+  const ol = $('tempos');
+  ol.innerHTML = '';
+  d.tempos.forEach(t => {
+    const li = document.createElement('li');
+    li.textContent = T('拍{0}から BPM {1}', t.beat, t.bpm) + (t.width ? T('、{0}拍かけて変化', t.width) : '') + (t.swing || '') + ' ';
+    const del = document.createElement('button');
+    del.textContent = T('削除');
+    del.setAttribute('aria-label', T('削除: 拍{0}のテンポ変更', t.beat));
+    del.onclick = async () => { ann((await apiJson('/api/tempo_delete?beat=' + t.beat)).message); await refreshRemix(); };
+    li.appendChild(del);
+    ol.appendChild(li);
+  });
+}
+
+// ------------------------------------------------ 自動プレビュー
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  const obj = objects[objIndex];
+  if (!obj) return;
+  previewTimer = setTimeout(() => {
+    const p = $('previewPlayer');
+    p.src = '/api/preview_obj?id=' + encodeURIComponent(obj.id) + '&beat=' + cursorBeat + '&sv=' + stateVersion;
+    p.play().catch(() => {});
+  }, 250);
+}
+
+function stopPreview() {
+  clearTimeout(previewTimer);
+  const p = $('previewPlayer');
+  p.pause();
+}
+
+// ------------------------------------------------ 読み上げ文
+function speakObject() {
+  const obj = objects[objIndex];
+  if (!obj) { ann(T('パターンがありません')); return; }
+  ann(T('{0}。{1}。{2}、長さ{3}拍', objIndex + 1, obj.name, obj.kind, obj.dur));
+  schedulePreview();
+}
+
+function speakGame() {
+  const g = games[gameIndex];
+  ann(T('ゲーム {0}、{1}中。{2}。{3}', gameIndex + 1, games.length, g.name, g.series));
+}
+
+// いま選んでいるパターンの言語版を切り替える。
+// 基準はゲーム一覧のカーソルではなくパターン自身。
+async function cycleLanguage(dir) {
+  const cur = objects[objIndex];
+  if (!cur) { ann(T('パターンが選ばれていません')); return; }
+  const d = await apiJson('/api/object_langs?id=' + encodeURIComponent(cur.id));
+  if (!d.langs || d.langs.length < 2) {
+    ann(T('このゲームに他の言語版はありません。') + (d.gameName || ''));
+    return;
+  }
+  const n = d.langs.length;
+  // 同じ音がある言語版を優先して探す。どこにも無ければ隣の言語版へそのまま移る。
+  let i = -1;
+  for (let k = 1; k < n; k++) {
+    const j = ((d.index + dir * k) % n + n) % n;
+    if (d.langs[j].obj) { i = j; break; }
+  }
+  if (i < 0) i = ((d.index + dir) % n + n) % n;
+  const target = d.langs[i];
+
+  // ゲーム一覧を目的の言語版に切り替える
+  const gi = games.findIndex(g => (g.langs || []).some(v => v.id === target.game));
+  if (gi >= 0) gameIndex = gi;
+  games[gameIndex] = Object.assign({}, games[gameIndex],
+                                   {id: target.game, name: target.gameName});
+  await reloadObjects();
+  let note = '';
+  if (target.obj) {
+    const j = objects.findIndex(o => o.id === target.obj);
+    if (j >= 0) objIndex = j;
+  } else {
+    // アイドルDSやだいスキRAPのように、言語ごとにキューの名前が違うゲーム
+    note = T('。この言語版に同じパターンはありません');
+    if (objIndex >= objects.length) objIndex = objects.length - 1;
+    if (objIndex < 0) objIndex = 0;
+  }
+  ann(T('{0}版。{1}、{2}中。{3}', target.label, i + 1, n, target.gameName) + note + T('。')
+      + ((objects[objIndex] || {}).name || ''));
+  schedulePreview();
+}
+
+// 置いたエンティティの言語版を切り替える(コントロール+L)
+async function cycleEntityLanguage(dir) {
+  if (selEntity < 0 || selEntity >= entities.length) {
+    ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください'));
+    return;
+  }
+  const e = entities[selEntity];
+  const d = await apiJson(`/api/entity_lang?index=${e.index}&dir=${dir}`);
+  await refreshRemix();
+  ann(d.message);
+}
+
+// ------------------------------------------------ 効果音データベースの取得
+let dbTimer = null;
+
+function selectedDbBranch() {
+  const r = document.querySelector('input[name="dbBranch"]:checked');
+  return r ? r.value : 'master';
+}
+
+async function showDbInfo() {
+  const d = await apiJson('/api/db_info');
+  if ($('dbInfo')) $('dbInfo').textContent = d.text;
+  document.querySelectorAll('input[name="dbBranch"]').forEach(r => { r.checked = (r.value === d.branch); });
+  return d;
+}
+
+async function switchDbBranch(branch) {
+  const d = await apiJson('/api/db_switch?branch=' + encodeURIComponent(branch));
+  ann(d.message);
+  if (d.reload) setTimeout(() => location.reload(), 2500);
+  else if (!d.need_download) showDbInfo();
+}
+
+async function startDbDownload(branch) {
+  const btn = $('dbDownloadBtn');
+  if (btn) btn.disabled = true;
+  const d = await apiJson('/api/db_setup' + (branch ? '?branch=' + encodeURIComponent(branch) : ''));
+  ann(d.message);
+  clearInterval(dbTimer);
+  let lastSaid = -1;
+  dbTimer = setInterval(async () => {
+    let p;
+    try { p = await apiJson('/api/db_progress'); } catch (e) { return; }
+    const text = p.message + (p.error ? '。' + p.error : '');
+    ['dbProgress', 'dbUpdateProgress'].forEach(id => { if ($(id)) $(id).textContent = text; });
+    // 読み上げが途切れないよう、10パーセント刻みで知らせる
+    if (p.state === 'running' && Math.floor(p.percent / 10) > lastSaid) {
+      lastSaid = Math.floor(p.percent / 10);
+      ann(p.message);
+    }
+    if (p.state === 'done') {
+      clearInterval(dbTimer);
+      ann(p.message);
+      if (btn) btn.disabled = false;
+      setTimeout(() => location.reload(), 2500);
+    } else if (p.state === 'error') {
+      clearInterval(dbTimer);
+      ann(T('ダウンロードに失敗しました。') + (p.error || '') + T(' もう一度お試しください。'));
+      if (btn) btn.disabled = false;
+    }
+  }, 1500);
+}
+
+async function showCacheInfo() {
+  const d = await apiJson('/api/cache_info');
+  $('cacheInfo').textContent = d.text;
+  ann(d.text);
+}
+
+async function clearCache() {
+  const d = await apiJson('/api/cache_clear');
+  preview_cache_bust = Date.now();
+  await showCacheInfo();
+  ann(d.message);
+}
+
+async function setSfxLang() {
+  const lang = document.getElementById('sfxLang').value;
+  const d = await apiJson('/api/sfx_lang?lang=' + lang);
+  await loadGames();
+  ann(d.message);
+}
+
+function speakEntity() {
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません')); return; }
+  const e = entities[selEntity];
+  const pitch = e.semitone ? T('、半音{0}', (e.semitone > 0 ? '+' : '') + e.semitone) : '';
+  const stop = e.stop ? T('、終わりで音を止める') : '';
+  const vol = (e.volume !== undefined && e.volume !== 100) ? T('、音量{0}パーセント', e.volume) : '';
+  ann(T('エンティティ{0}、{1}中。拍{2}、トラック{3}。{4} の {5}、長さ{6}拍', selEntity + 1, entities.length, e.beat, e.track, e.game, e.name, e.width) + pitch + vol + stop);
+}
+
+// ------------------------------------------------ カーソル位置のエンティティ
+// カーソルが乗っているエンティティのindexを全部返す(トラックの小さい順)
+function entitiesAtCursor() {
+  const EPS = 1e-6;
+  const hit = [];
+  for (let i = 0; i < entities.length; i++) {
+    const e = entities[i];
+    const end = e.beat + Math.max(e.width || 0, 1 / 48);
+    if (cursorBeat >= e.beat - EPS && cursorBeat < end - EPS) hit.push(i);
+  }
+  hit.sort((a, b) => (entities[a].track - entities[b].track) || (entities[a].beat - entities[b].beat));
+  return hit;
+}
+
+// カーソルの読み上げ。自動選択がオンなら、乗っているエンティティを選んで一緒に読む
+function annCursor(prefix) {
+  const base = (prefix || '') + T('拍{0}', say3(cursorBeat));
+  if (!autoSelect) { ann(base); return; }
+  const hit = entitiesAtCursor();
+  if (!hit.length) {
+    if (selEntity >= 0) selEntity = -1;
+    ann(base);
+    return;
+  }
+  // すでに選んでいるものがカーソル下にあるなら、それを保つ
+  let pick = hit.indexOf(selEntity) >= 0 ? selEntity : hit[0];
+  selEntity = pick;
+  ann(base + T('。') + entityBrief(pick) + (hit.length > 1 ? T('、重なり{0}個', hit.length) : ''));
+}
+
+function entityBrief(i) {
+  const e = entities[i];
+  const mid = (cursorBeat > e.beat + 1e-6) ? T('の途中') : '';
+  const pitch = e.semitone ? T('、半音{0}', (e.semitone > 0 ? '+' : '') + e.semitone) : '';
+  const vol = (e.volume !== undefined && e.volume !== 100) ? T('、音量{0}', e.volume) : '';
+  return e.name + mid + T('、トラック{0}', e.track) + pitch + vol;
+}
+
+// 重なっているエンティティを切り替える(シフト+上下矢印)
+function cycleAtCursor(dir) {
+  const hit = entitiesAtCursor();
+  if (!hit.length) { ann(T('カーソル位置にエンティティがありません')); return; }
+  if (hit.length === 1) { selEntity = hit[0]; ann(T('重なりなし。') + entityBrief(hit[0])); return; }
+  let at = hit.indexOf(selEntity);
+  if (at < 0) at = 0; else at = (at + dir + hit.length) % hit.length;
+  selEntity = hit[at];
+  ann(T('{0}、{1}中。', at + 1, hit.length) + entityBrief(selEntity));
+}
+
+// 読み上げずにカーソル位置へ選択を合わせ直す(削除や元に戻すのあと)
+function syncSelectionToCursor() {
+  if (!autoSelect) return;
+  const hit = entitiesAtCursor();
+  selEntity = hit.length ? (hit.indexOf(selEntity) >= 0 ? selEntity : hit[0]) : -1;
+}
+
+// 自動選択がオンのときは、角括弧で選ぶとカーソルもそのエンティティの頭へ移動する
+function selectEntity(i) {
+  selEntity = i;
+  if (autoSelect && entities[i]) cursorBeat = fmt(entities[i].beat);
+  speakEntity();
+}
+
+async function entVolume(delta) {
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
+  const e = entities[selEntity];
+  const d = await apiJson('/api/entvolume?index=' + e.index + '&delta=' + delta);
+  await refreshRemix();
+  ann(d.message);
+}
+
+async function toggleStopAtEnd() {
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
+  const e = entities[selEntity];
+  const d = await apiJson('/api/stopatend?index=' + e.index);
+  await refreshRemix();
+  ann(d.message);
+}
+
+async function pitchEntity(delta) {
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
+  const e = entities[selEntity];
+  const d = await apiJson(`/api/pitch?index=${e.index}&delta=${delta}`);
+  await refreshRemix();
+  ann(d.message);
+}
+
+async function jumpSeries(dir) {
+  const cur = games[gameIndex].series;
+  let i = gameIndex;
+  for (let step = 0; step < games.length; step++) {
+    i = (i + dir + games.length) % games.length;
+    if (games[i].series !== cur) break;
+  }
+  if (dir < 0) {
+    // 前のシリーズの先頭まで戻る
+    const target = games[i].series;
+    while (i > 0 && games[i - 1].series === target) i--;
+  }
+  gameIndex = i;
+  objIndex = 0;
+  await reloadObjects();
+  const g = games[gameIndex];
+  ann(g.series + T('。') + g.name);
+}
+
+// ------------------------------------------------ 操作
+async function placeCurrent() {
+  const obj = objects[objIndex];
+  if (!obj) { ann(T('パターンが選ばれていません')); return; }
+  const d = await apiJson(`/api/place?id=${encodeURIComponent(obj.id)}&beat=${cursorBeat}`);
+  await refreshRemix();
+  selEntity = d.index;
+  ann(d.message);
+}
+
+async function resizeEntity(dw) {
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
+  const e = entities[selEntity];
+  const d = await apiJson(`/api/resize?index=${e.index}&dwidth=${dw}`);
+  await refreshRemix();
+  ann(d.message);
+}
+
+async function nudgeEntity(dbeat, dtrack) {
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません。カーソルをエンティティに合わせるか、角括弧キーで選択してください')); return; }
+  const e = entities[selEntity];
+  const d = await apiJson(`/api/nudge?index=${e.index}&dbeat=${dbeat}&dtrack=${dtrack}`);
+  await refreshRemix();
+  selEntity = d.index;
+  // 自動選択がオンなら、動かしたエンティティにカーソルも付いていく
+  if (autoSelect && entities[d.index]) cursorBeat = fmt(entities[d.index].beat);
+  ann(d.message);
+}
+
+async function deleteEntity() {
+  if (selEntity < 0 || selEntity >= entities.length) { ann(T('エンティティが選択されていません')); return; }
+  const e = entities[selEntity];
+  const d = await apiJson('/api/delete?index=' + e.index);
+  await refreshRemix();
+  selEntity = Math.min(selEntity, entities.length - 1);
+  syncSelectionToCursor();
+  ann(d.message);
+}
+
+async function playFromCursor() {
+  if (playing) { stopPlayback(); return; }
+  const player = $('player');
+  // 最後までを一度に作らず、プレイヤーが読みに来たところだけその場で作る(長い曲でもすぐ鳴る)
+  const metro = $('metronomeBox') && $('metronomeBox').checked ? 1 : 0;
+  player.src = '/api/stream?from=' + cursorBeat + '&metro=' + metro + '&v=' + stateVersion + '&t=' + Date.now();
+  try { await player.play(); playing = true; ann(T('再生中。スペースで停止')); }
+  catch (e) { ann(T('再生できませんでした')); }
+  player.onended = () => { playing = false; };
+}
+
+function stopPlayback() {
+  const player = $('player');
+  player.pause(); player.currentTime = 0;
+  playing = false;
+  ann(T('停止。カーソルは拍{0}', say3(cursorBeat)));
+}
+
+async function undo() { const d = await apiJson('/api/undo'); await refreshRemix(); if (selEntity >= entities.length) selEntity = entities.length - 1; syncSelectionToCursor(); ann(d.message); }
+async function redo() { const d = await apiJson('/api/redo'); await refreshRemix(); if (selEntity >= entities.length) selEntity = entities.length - 1; syncSelectionToCursor(); ann(d.message); }
+
+function speakStatus() {
+  apiJson('/api/status').then(d => ann(d.message + T('。カーソルは拍{0}', say3(cursorBeat))));
+}
+
+const HELP = 'キー一覧。上下矢印、パターンを選択して自動試聴。シフトと左右矢印、ゲームを切り替え。' +
+  'ページアップとページダウン、シリーズごとにジャンプ。' +
+  'Lキー、これから置くパターンの言語版を切り替え。日本語・英語・ドイツ語・スペイン語・' +
+  'フランス語・イタリア語・韓国語の音が使えます。シフトとLで前の言語へ。' +
+  'コントロールとL、すでに置いた選択中エンティティの言語版を切り替え。' +
+  'コントロールとシフトとLで前の言語へ。拍や長さ、音量、音程はそのままです。' +
+  '左右矢印、カーソルを移動。コントロールと左右矢印、4拍ずつ移動。エンター、カーソル位置に配置。' +
+  'カーソルを合わせたエンティティは自動で選択され、名前とトラックを読み上げます。' +
+  '同じ拍に重なっているときは、シフトと上下矢印で切り替えられます。' +
+  'スペース、カーソルから再生と停止。角括弧の開くと閉じる、置いたエンティティを順に選択。' +
+  'カンマとピリオド、選択エンティティを左右に移動。シフトとカンマ、ピリオドでトラックを変更。' +
+  'コントロールとカンマ、ピリオドで長さを変更。ホッピングロードの間隔やキープザビートの繰り返し回数はこれで調整します。' +
+  'プラスとマイナス、選択エンティティの音程を半音ずつ変更。' +
+  'Vキーで選択エンティティの音量を下げ、シフトとVで上げます。' +
+  'Sキー、選択エンティティの音を終わりで止めるかどうかを切り替え(声が重なるときに使います)。' +
+  'デリートまたはX、選択エンティティを削除。Z、元に戻す。Y、やり直す。P、いま選んでいるパターンをもう一度試聴。' +
+  'G、選択エンティティの情報。I、リミックスの状態。B、カーソルを拍0へ。E、カーソルを最後のエンティティの終わりへ。' +
+  'K、カーソルのエンティティを複数選択に加える・外す。コマンドとA、すべて選択。エスケープ、複数選択を解除。' +
+  'コマンドとC、コピー。コマンドとX、切り取り。コマンドとV、カーソル位置に貼り付け。' +
+  'N、選んでいるものをカスタムパターンとして保存する名前の欄へ。保存したパターンはゲーム一覧の最後にあります。' +
+  'W、選んでいる字幕の文字を入力する欄へ。' +
+  'M、メトロノームのオンとオフ。T、曲に合わせて叩いてテンポを測る。シフトとT、測ったテンポをカーソル位置に設定。' +
+  '数字の入力や音楽の読み込みは、タブキーで下のフォームに移動して行ってください。';
+
+// ------------------------------------------------ キーハンドラ
+$('editor').addEventListener('keydown', async ev => {
+  const k = ev.key;
+  const shift = ev.shiftKey, ctrl = ev.ctrlKey || ev.metaKey;
+  const snap = snapVal();
+  const handled = () => { ev.preventDefault(); ev.stopPropagation(); };
+
+  if (k === 'ArrowDown' && !shift) { handled(); objIndex = Math.min(objIndex + 1, objects.length - 1); speakObject(); }
+  else if (k === 'ArrowUp' && !shift) { handled(); objIndex = Math.max(objIndex - 1, 0); speakObject(); }
+  else if (k === 'ArrowRight' && shift) { handled(); gameIndex = (gameIndex + 1) % games.length; objIndex = 0; await reloadObjects(); speakGame(); }
+  else if (k === 'ArrowLeft' && shift) { handled(); gameIndex = (gameIndex - 1 + games.length) % games.length; objIndex = 0; await reloadObjects(); speakGame(); }
+  else if (k === 'ArrowRight') { handled(); cursorBeat = fmt(cursorBeat + (ctrl ? 4 : snap)); annCursor(); }
+  else if (k === 'ArrowLeft') { handled(); cursorBeat = fmt(Math.max(0, cursorBeat - (ctrl ? 4 : snap))); annCursor(); }
+  else if (k === 'ArrowDown' && shift) { handled(); cycleAtCursor(1); }
+  else if (k === 'ArrowUp' && shift) { handled(); cycleAtCursor(-1); }
+  else if (k === 'Enter') { handled(); stopPreview(); await placeCurrent(); }
+  else if (k === ' ') { handled(); stopPreview(); await playFromCursor(); }
+  else if (k === '[') { handled(); if (!entities.length) { ann(T('エンティティがありません')); } else { selectEntity(selEntity <= 0 ? entities.length - 1 : selEntity - 1); } }
+  else if (k === ']') { handled(); if (!entities.length) { ann(T('エンティティがありません')); } else { selectEntity((selEntity + 1) % entities.length); } }
+  else if (k === ',' && ctrl) { handled(); await resizeEntity(-snap); }
+  else if (k === '.' && ctrl) { handled(); await resizeEntity(snap); }
+  else if (k === ',' && !shift) { handled(); await nudgeEntity(-snap, 0); }
+  else if (k === '.' && !shift) { handled(); await nudgeEntity(snap, 0); }
+  else if ((k === '<') || (k === ',' && shift)) { handled(); await nudgeEntity(0, 1); }
+  else if ((k === '>') || (k === '.' && shift)) { handled(); await nudgeEntity(0, -1); }
+  else if (k === '+' || k === '=') { handled(); await pitchEntity(1); }
+  else if (k === '-' || k === '_') { handled(); await pitchEntity(-1); }
+  else if (k.toLowerCase() === 'v' && !ctrl) { handled(); await entVolume(shift ? 10 : -10); }
+  else if (k.toLowerCase() === 's' && !ctrl && !shift) { handled(); await toggleStopAtEnd(); }
+  else if (k === 'PageDown') { handled(); await jumpSeries(1); }
+  else if (k === 'PageUp') { handled(); await jumpSeries(-1); }
+  else if (k === 'Delete' || k === 'Backspace' || k.toLowerCase() === 'x') { handled(); await deleteEntity(); }
+  else if (k.toLowerCase() === 'z') { handled(); await undo(); }
+  else if (k.toLowerCase() === 'y') { handled(); await redo(); }
+  else if (k.toLowerCase() === 'l' && ctrl) { handled(); await cycleEntityLanguage(shift ? -1 : 1); }
+  else if (k.toLowerCase() === 'l') { handled(); await cycleLanguage(shift ? -1 : 1); }
+  else if (k.toLowerCase() === 'p') { handled(); speakObject(); }
+  else if (k.toLowerCase() === 'g') { handled(); speakEntity(); }
+  else if (k.toLowerCase() === 'i') { handled(); speakStatus(); }
+  else if (k.toLowerCase() === 'h' || k === '?') { handled(); ann(T(HELP)); }
+  else if (k.toLowerCase() === 'b') { handled(); cursorBeat = 0; annCursor(); }
+  else if (k.toLowerCase() === 'e') { handled(); apiJson('/api/status').then(d => { cursorBeat = d.end; annCursor(T('最後。')); }); }
+});
+
+$('editor').addEventListener('focus', () => {
+  ann(T('編集エリア。上下矢印でパターン選択、Hでキー一覧。現在のゲームは {0}', games[gameIndex] ? games[gameIndex].name : T('読み込み中')));
+});
+
+// ------------------------------------------------ フォーム類
+async function toggleAutoSelect() {
+  autoSelect = document.getElementById('autoSel').checked;
+  const d = await apiJson('/api/auto_select?on=' + (autoSelect ? 1 : 0));
+  if (autoSelect) syncSelectionToCursor();
+  ann(d.message);
+}
+
+async function toggleVolNorm() {
+  const on = document.getElementById('volNorm').checked ? 1 : 0;
+  const d = await apiJson('/api/volume_norm?on=' + on);
+  preview_cache_bust = Date.now();
+  await loadGames();
+  ann(d.message);
+}
+
+async function toggleOrder() {
+  const mode = document.getElementById('playOrder').checked ? 'play' : 'name';
+  const d = await apiJson('/api/order_mode?mode=' + mode);
+  await loadGames();
+  ann(d.message);
+}
+
+async function toggleNameLang() {
+  const lang = document.getElementById('engNames').checked ? 'en' : 'ja';
+  const d = await apiJson('/api/name_lang?lang=' + lang);
+  await loadGames();
+  ann(d.message);
+}
+
+async function clearSwing() {
+  document.getElementById('swingRatio').value = '50';
+  await setSwing();
+}
+
+async function setSwing() {
+  const ratio = document.getElementById('swingRatio').value;
+  const div = document.getElementById('swingDiv').value;
+  const beat = document.getElementById('swingBeat').value || 0;
+  const d = await apiJson('/api/swing?ratio=' + ratio + '&div=' + div + '&beat=' + beat);
+  ann(d.message); await refreshRemix();
+}
+
+async function addTempo(ev) {
+  ev.preventDefault();
+  const d = await apiJson(`/api/tempo?bpm=${$('bpm').value}&beat=${$('tempoBeat').value}&width=${($('tempoWidth')||{}).value||0}`);
+  ann(d.message); await refreshRemix();
+}
+
+async function uploadMusic() {
+  const f = $('musicFile').files[0];
+  if (!f) return;
+  ann(T('音楽を読み込み中...'));
+  const r = await fetch('/api/music?name=' + encodeURIComponent(f.name), {method: 'POST', body: await f.arrayBuffer()});
+  ann((await r.json()).message); await refreshRemix();
+}
+
+async function musicTrim() { ann((await apiJson('/api/music_trim')).message); await refreshRemix(); }
+async function musicUntrim() { ann((await apiJson('/api/music_untrim')).message); await refreshRemix(); }
+async function setMusicStartBeat(ev) {
+  ev.preventDefault();
+  const d = await apiJson('/api/music_start?beat=' + $('musicStartBeat').value);
+  ann(d.message); await refreshRemix();
+}
+async function musicApplyBpm() { ann((await apiJson('/api/music_apply_bpm')).message); await refreshRemix(); }
+
+async function setMusicStart(ev) {
+  ev.preventDefault();
+  const d = await apiJson('/api/music_start?sec=' + $('musicStart').value);
+  ann(d.message); await refreshRemix();
+}
+
+async function addSfxVolume(ev) {
+  ev.preventDefault();
+  const d = await apiJson(`/api/sfxvolume?vol=${$('sfxVol').value}&beat=${$('sfxVolBeat').value}`);
+  ann(d.message); await refreshRemix();
+}
+
+async function clearSfxVolume() {
+  const d = await apiJson('/api/sfxvolume_clear');
+  ann(d.message); await refreshRemix();
+}
+
+async function addVolume(ev) {
+  ev.preventDefault();
+  const d = await apiJson(`/api/volume?vol=${$('vol').value}&beat=${$('volBeat').value}`);
+  ann(d.message); await refreshRemix();
+}
+
+function fileNameParam() {
+  const v = (document.getElementById('fileName') || {}).value || '';
+  return '&name=' + encodeURIComponent(v);
+}
+// ブラウザ版: ファイルはページの中で作って、ダウンロードとして保存する
+async function saveRemix() {
+  const r = await RV.download('/api/save?t=' + Date.now() + fileNameParam());
+  if (!r.ok) { ann(r.message); return; }
+  const n = (document.getElementById('fileName')||{}).value || 'remix';
+  ann(T('{0}.rhre3 をダウンロードしました', n));
+}
+async function exportAudio() {
+  const n = (document.getElementById('fileName')||{}).value || 'remix';
+  const fmt = (document.getElementById('exportFormat')||{}).value || 'wav';
+  ann(T('{0} を書き出し中。お待ちください', n + '.' + fmt));
+  const r = await RV.download('/api/export?format=' + fmt + '&t=' + Date.now() + fileNameParam());
+  if (!r.ok) { ann(r.message); return; }
+  ann((r.message ? r.message + '。' : '') + T('{0} をダウンロードしました', r.name));
+}
+async function exportVideo() {
+  const fname = (document.getElementById('fileName')||{}).value || '';
+  const title = ((document.getElementById('videoTitle')||{}).value || '') || fname;
+  ann(T('{0}.mp4 を作成中です。音の長さによっては少し時間がかかります...', fname || 'remix'));
+  const r = await RV.download('/api/export_video?title=' + encodeURIComponent(title) + '&t=' + Date.now() + fileNameParam());
+  if (!r.ok) { ann(r.message); return; }
+  ann(T('{0} をダウンロードしました', r.name));
+}
+
+// カスタム効果音と保存パターンのフォルダを読み込む(このブラウザに残す)
+async function importCustomFolder() {
+  const fs = $('customFolder').files;
+  if (!fs || !fs.length) return;
+  ann(T('フォルダを読み込んでいます。お待ちください'));
+  const d = await RV.server.importFolder(fs);
+  $('customFolder').value = '';
+  $('customInfo').textContent = RV.server.folderInfo();
+  if (d.changed) await reloadGameList();
+  ann(d.message);
+}
+async function clearCustomFolders() {
+  if (!confirm(T('読み込んだカスタム効果音と保存パターンを、このブラウザから消します。よろしいですか?'))) return;
+  const d = await RV.server.clearFolders();
+  $('customInfo').textContent = RV.server.folderInfo();
+  await reloadGameList();
+  ann(d.message);
+}
+async function reloadGameList() {
+  const d = await apiJson('/api/games');
+  games = d.games;
+  games.forEach(g => { g.baseName = g.name; });
+  await reloadObjects();
+}
+
+async function openRemix() {
+  const f = $('openFile').files[0];
+  if (!f) return;
+  const r = await fetch('/api/open?name=' + encodeURIComponent(f.name), {method: 'POST', body: await f.arrayBuffer()});
+  ann((await r.json()).message); await refreshRemix();
+}
+
+function showAutosaveFound(a) {
+  if (!a) return;
+  const t = T('前回の続きが残っています。{0}、エンティティ{1}個', a.when, a.entities)
+          + (a.name ? T('、ファイル名{0}', a.name) : '') + T('。復元しますか。')
+          + T('このページの上のほうにある「前回の続きを復元する」ボタンで戻せます。');
+  $('recoverInfo').textContent = t;
+  $('recoverSec').hidden = false;
+  setTimeout(() => ann(t), 1200);
+}
+
+async function restoreAutosave() {
+  if (!confirm(T('前回の続きを復元します。いま開いている内容は置き換わります。よろしいですか?'))) return;
+  ann((await apiJson('/api/autosave_restore')).message);
+  $('recoverSec').hidden = true;
+  await refreshRemix();
+}
+
+async function discardAutosave() {
+  if (!confirm(T('前回の続きの控えを消します。よろしいですか?'))) return;
+  ann((await apiJson('/api/autosave_discard')).message);
+  $('recoverSec').hidden = true;
+}
+
+async function setMetronome(on) {
+  ann((await apiJson('/api/metronome?on=' + (on ? 1 : 0))).message);
+  await refreshRemix();
+}
+
+async function setTimeSig() {
+  const d = await apiJson(`/api/timesig?beat=${$('tsBeat').value}&divisions=${$('tsDiv').value}&unit=${$('tsUnit').value}`);
+  ann(d.message); await refreshRemix();
+}
+
+async function deleteTimeSig() {
+  const d = await apiJson('/api/timesig_delete?beat=' + $('tsBeat').value);
+  ann(d.message); await refreshRemix();
+}
+
+async function setSubtitleText() {
+  const e = entities[selEntity];
+  if (!e || !e.text) { ann(T('字幕が選ばれていません。編集エリアで字幕にカーソルを合わせてください')); return; }
+  const d = await apiJson('/api/entity_text?uid=' + e.uid + '&text=' + encodeURIComponent($('subtitleText').value));
+  ann(d.message);
+  await refreshRemix();
+  $('editor').focus();
+}
+
+async function savePatternFromForm() {
+  const V = window.RhreAccessVisual;
+  const uids = V ? [...V.selUids] : [];
+  if (!uids.length && selEntity >= 0 && entities[selEntity]) uids.push(entities[selEntity].uid);
+  if (!uids.length) { ann(T('パターンにするエンティティが選ばれていません。編集エリアでKキーを使って選んでください')); return; }
+  const name = $('patternName').value.trim();
+  const d = await apiJson('/api/pattern_save?uids=' + uids.join(','), { method: 'POST', body: name });
+  ann(d.message);
+  $('patternName').value = '';
+  if (games[gameIndex] && games[gameIndex].stored) await reloadObjects();
+  $('editor').focus();
+}
+
+async function newRemix() {
+  if (!confirm(T('リミックスを全部消去します。よろしいですか?'))) return;
+  ann((await apiJson('/api/new')).message); await refreshRemix();
+}
+
+initI18n().then(loadGames).then(() => { ann(T('準備完了。{0}ゲーム。編集エリアにフォーカスして操作してください。', games.length)); });
+</script>
+<script src="web/visual.js"></script>
+</body>
+</html>
