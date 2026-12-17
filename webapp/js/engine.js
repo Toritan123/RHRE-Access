@@ -692,7 +692,10 @@ class AudioEngine {
     this.db = db;
     this.loader = loader;
     this.decoder = decoder;
-    this.raw = new Map();        // path -> 素のデコード結果(44100Hz)
+    this.raw = new Map();        // path -> 素のデコード結果(44100Hz)。伸縮した版を作るときに使う(別枠で古いものから捨てる)
+    this.rawBytes = 0;
+    this.rawLimit = 128 * 1024 * 1024;
+    this.pins = new Map();       // 名札 -> いま鳴らす・書き出すリミックスに要る音のキー(キャッシュから捨てない)
     this.cache = new Map();      // `${path}|${stretch}|${boost}` -> 音
     this.cacheBytes = 0;
     this.cacheLimit = 384 * 1024 * 1024;
@@ -729,8 +732,7 @@ class AudioEngine {
         const bytes = await this.loader(path);
         raw = await this.decoder(bytes, path);
         if (!raw) return;
-        this.raw.set(path, raw);
-        this.cacheBytes += raw.length * (raw.L === raw.R ? 4 : 8);
+        this._putRaw(path, raw);
       }
       let buf = raw;
       if (Math.abs(stretch - 1.0) > 1e-4) buf = timeStretch(raw, stretch);
@@ -754,17 +756,35 @@ class AudioEngine {
     return raw;
   }
 
-  _put(key, buf) {
-    if (this.cache.has(key)) return;
-    this.cache.set(key, buf);
-    this.cacheBytes += buf.length * (buf.L === buf.R ? 4 : 8);
-    while (this.cacheBytes > this.cacheLimit && this.cache.size > 1) {
-      const old = this.cache.keys().next().value;
-      const b = this.cache.get(old);
-      this.cache.delete(old);
-      this.cacheBytes -= b.length * (b.L === b.R ? 4 : 8);
+  _putRaw(path, raw) {
+    const size = b => b.length * (b.L === b.R ? 4 : 8);
+    this.raw.set(path, raw);
+    this.rawBytes += size(raw);
+    while (this.rawBytes > this.rawLimit && this.raw.size > 1) {
+      const old = this.raw.keys().next().value;
+      this.rawBytes -= size(this.raw.get(old));
+      this.raw.delete(old);
     }
   }
+
+  // 上限を超えたら古いものから捨てる。ただし、いまのリミックスに要る音(pinned)は残す
+  // (ブラウザ版は先に全部の音を用意してから鳴らすので、途中で捨てると音が抜ける)
+  _put(key, buf) {
+    if (this.cache.has(key)) return;
+    const size = b => b.length * (b.L === b.R ? 4 : 8);
+    this.cache.set(key, buf);
+    this.cacheBytes += size(buf);
+    if (this.cacheBytes <= this.cacheLimit) return;
+    for (const old of [...this.cache.keys()]) {
+      if (this.cacheBytes <= this.cacheLimit) break;
+      if (old === key || this._pinned(old)) continue;
+      this.cacheBytes -= size(this.cache.get(old));
+      this.cache.delete(old);
+    }
+  }
+  _pinned(key) { for (const set of this.pins.values()) if (set.has(key)) return true; return false; }
+  unpin(tag) { this.pins.delete(tag); }
+  _key(path, stretch) { return path + '|' + pyRound(stretch, 4) + '|' + (this._boostFor(path) ? 1 : 0); }
 
   // デコード済みの音(無ければ null)
   decoded(path, stretch) {
@@ -776,7 +796,7 @@ class AudioEngine {
   }
 
   cacheClear() {
-    this.cache.clear(); this.raw.clear(); this.cacheBytes = 0;
+    this.cache.clear(); this.raw.clear(); this.cacheBytes = 0; this.rawBytes = 0;
   }
 
   // 音楽(効果音のキャッシュとは別に1つだけ覚えておく)
@@ -920,9 +940,11 @@ class AudioEngine {
   }
 
   // events の音をすべて用意する。progress(読み込んだ数, 全部の数)
-  async prepareEvents(tempo, events, progress) {
+  // pinTag を渡すと、用意した音をその名札で残しておく(unpin で外す)
+  async prepareEvents(tempo, events, progress, pinTag) {
     const need = new Map();
     for (const ev of events) this._needs(tempo, ev[0], ev[1], ev[2], 0, need);
+    if (pinTag) this.pins.set(pinTag, new Set([...need.values()].map(([p, st]) => this._key(p, st))));
     const list = [...need.values()].filter(([p, s]) => !this.decoded(p, s));
     let done = 0;
     const total = list.length;
@@ -1378,9 +1400,10 @@ function toPcm16(buf) {
 RV.engine = {
   SAMPLE_RATE, SERIES_JA, SfxDatabase, TempoMap, TempoChange, Remix, RemixEntity, AudioEngine, Mixer,
   defaultDuration, normalize, detectLeadingSilence, detectBpm, PyRandom, crc32, fmtG, pyRound, pyFixed,
-  wavHeader, toPcm16, RHRE_MUSIC_EXTS, splitExt, KNOWN_ENTITY_KEYS, timeStretch, resample, sliceBuf,
+  wavHeader, toPcm16, RHRE_MUSIC_EXTS, splitExt, KNOWN_ENTITY_KEYS, timeStretch, resample, sliceBuf, interpLinspace,
   CLICK_NORMAL, CLICK_ACCENT, g,
   setDurationDb(db) { durationDb = db; },
   get uidCounter() { return uidCounter; },
+  _setUidCounter(n) { uidCounter = n; },     // 確かめ用(Python版と同じ番号から振る)
 };
 })();

@@ -126,8 +126,9 @@ function icon(gameId) {
   let img = V.icons[gameId];
   if (!img) {
     img = new Image();
-    img.src = '/api/icon?game=' + encodeURIComponent(gameId);
     img.onerror = () => { img.failed = true; };
+    const url = RV.iconUrl(gameId);
+    if (url) img.src = url; else img.failed = true;
     V.icons[gameId] = img;
   }
   return img.complete && !img.failed && img.naturalWidth ? img : null;
@@ -353,8 +354,9 @@ function renderPicker(force) {
       if (!g.stored) {
         const img = document.createElement('img');
         img.loading = 'lazy'; img.alt = '';
-        img.src = '/api/icon?game=' + encodeURIComponent(g.id);
         img.onerror = () => { img.style.visibility = 'hidden'; };
+        const url = RV.iconUrl(g.id);
+        if (url) img.src = url; else img.style.visibility = 'hidden';
         row.appendChild(img);
       } else {
         const sp = document.createElement('span'); sp.textContent = '★'; sp.style.width = '28px'; sp.style.textAlign = 'center';

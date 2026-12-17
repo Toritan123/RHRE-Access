@@ -14,12 +14,21 @@ button { font-size: 1em; }
 .row { margin: 0.4em 0; }
 #srmsg { position: absolute; left: -9999px; }
 </style>
-<link rel="stylesheet" href="/web/visual.css">
+<link rel="stylesheet" href="web/visual.css">
+<!-- ブラウザ版: Python のサーバーの代わりに、ページの中で動く部品 -->
+<script src="js/engine.js"></script>
+<script src="js/zip.js"></script>
+<script src="js/store.js"></script>
+<script src="js/sfxsource.js"></script>
+<script src="js/editing.js"></script>
+<script src="js/server.js"></script>
+<script src="js/boot.js"></script>
+<script src="js/player.js"></script>
 </head>
 <body>
 <h1>RHRE Access</h1>
 <div id="srmsg" role="status" aria-live="assertive"></div>
-<p id="startupNotice" role="status"></p>
+<p id="startupNotice" role="status">効果音データベースを読み込んでいます</p>
 
 <section id="recoverSec" aria-labelledby="h-recover" hidden>
 <h2 id="h-recover">前回の続き</h2>
@@ -35,7 +44,7 @@ button { font-size: 1em; }
 
 <section id="dbSetup" aria-labelledby="h-db" hidden>
 <h2 id="h-db">効果音データベース</h2>
-<p>効果音データベースがありません。最初に1回ダウンロードします(約250MB)。</p>
+<p>効果音データベースを読み込めませんでした。インターネットにつながっているか確かめてから、下のボタンを押してください。すべての効果音をまとめてダウンロードします(約250MB)。</p>
 <p><button id="dbDownloadBtn" onclick="startDbDownload()">効果音データベースをダウンロード</button></p>
 <p id="dbProgress" role="status" aria-live="polite"></p>
 </section>
@@ -141,8 +150,8 @@ button { font-size: 1em; }
 <h2 id="h-play">再生</h2>
 <p><label><input type="checkbox" id="metronomeBox" onchange="setMetronome(this.checked)">
 メトロノーム</label></p>
-<audio id="player" controls aria-label="プレイヤー"></audio>
-<audio id="previewPlayer" aria-hidden="true"></audio>
+<rv-player id="player" controls aria-label="プレイヤー"></rv-player>
+<rv-player id="previewPlayer" aria-hidden="true"></rv-player>
 </section>
 
 <section aria-labelledby="h-multi">
@@ -204,8 +213,15 @@ button { font-size: 1em; }
 </select></p>
 
 
-<h3 id="h-cache">試聴キャッシュ</h3>
-<p id="cacheInfo" aria-live="polite">試聴キャッシュ: 調べています</p>
+<h3 id="h-custom">カスタム効果音と保存パターン</h3>
+<p>RHRE や RHREfresh のフォルダ(.rhre3 など)、またはカスタム効果音のフォルダ(customSounds)を選ぶと、カスタムのゲームと保存したパターンを使えます。読み込んだものはこのブラウザに残ります。</p>
+<p><label>フォルダを読み込む <input type="file" id="customFolder" webkitdirectory multiple onchange="importCustomFolder()"></label></p>
+<p id="customInfo"></p>
+<p><button onclick="clearCustomFolders()">読み込んだものを消す</button></p>
+
+<h3 id="h-cache">ダウンロードした効果音</h3>
+<p>効果音は使うときにインターネットから取得して、このブラウザに残します。次からはそれを使います。</p>
+<p id="cacheInfo" aria-live="polite">ダウンロードした効果音: 調べています</p>
 <p>
 <button onclick="showCacheInfo()">大きさを調べる</button>
 <button onclick="clearCache()">削除</button>
@@ -218,7 +234,8 @@ button { font-size: 1em; }
 <label><input type="radio" name="dbBranch" value="master" onchange="switchDbBranch(this.value)"> 安定版(master)</label>
 <label><input type="radio" name="dbBranch" value="dev" onchange="switchDbBranch(this.value)"> 開発版(dev)</label>
 </fieldset>
-<p><button onclick="startDbDownload(selectedDbBranch())">最新にする</button></p>
+<p>効果音データベースは、開くたびに最新の版を確かめます。インターネットにつながらないところでも使いたいときは、すべての効果音を先にダウンロードしておけます(約250MB)。</p>
+<p><button onclick="startDbDownload(selectedDbBranch())">すべての効果音をダウンロードする</button></p>
 <p id="dbUpdateProgress" role="status" aria-live="polite"></p>
 
 <h3 id="h-about">このアプリについて</h3>
@@ -325,6 +342,7 @@ async function loadGames() {
   await refreshRemix();
   apiJson('/api/cache_info').then(d => { $('cacheInfo').textContent = d.text; }).catch(() => {});
   showDbInfo();
+  if ($('customInfo')) $('customInfo').textContent = RV.server.folderInfo();
   apiJson('/api/about').then(d => {
     $('aboutInfo').textContent = d.text;
     // 効果音データベースがまだ無いときは、取得の案内を前に出す
@@ -925,22 +943,53 @@ function fileNameParam() {
   const v = (document.getElementById('fileName') || {}).value || '';
   return '&name=' + encodeURIComponent(v);
 }
-function saveRemix() {
-  location.href = '/api/save?t=' + Date.now() + fileNameParam();
+// ブラウザ版: ファイルはページの中で作って、ダウンロードとして保存する
+async function saveRemix() {
+  const r = await RV.download('/api/save?t=' + Date.now() + fileNameParam());
+  if (!r.ok) { ann(r.message); return; }
   const n = (document.getElementById('fileName')||{}).value || 'remix';
   ann(T('{0}.rhre3 をダウンロードしました', n));
 }
-function exportAudio() {
+async function exportAudio() {
   const n = (document.getElementById('fileName')||{}).value || 'remix';
   const fmt = (document.getElementById('exportFormat')||{}).value || 'wav';
   ann(T('{0} を書き出し中。お待ちください', n + '.' + fmt));
-  location.href = '/api/export?format=' + fmt + '&t=' + Date.now() + fileNameParam();
+  const r = await RV.download('/api/export?format=' + fmt + '&t=' + Date.now() + fileNameParam());
+  if (!r.ok) { ann(r.message); return; }
+  ann((r.message ? r.message + '。' : '') + T('{0} をダウンロードしました', r.name));
 }
-function exportVideo() {
+async function exportVideo() {
   const fname = (document.getElementById('fileName')||{}).value || '';
   const title = ((document.getElementById('videoTitle')||{}).value || '') || fname;
   ann(T('{0}.mp4 を作成中です。音の長さによっては少し時間がかかります...', fname || 'remix'));
-  location.href = '/api/export_video?title=' + encodeURIComponent(title) + '&t=' + Date.now() + fileNameParam();
+  const r = await RV.download('/api/export_video?title=' + encodeURIComponent(title) + '&t=' + Date.now() + fileNameParam());
+  if (!r.ok) { ann(r.message); return; }
+  ann(T('{0} をダウンロードしました', r.name));
+}
+
+// カスタム効果音と保存パターンのフォルダを読み込む(このブラウザに残す)
+async function importCustomFolder() {
+  const fs = $('customFolder').files;
+  if (!fs || !fs.length) return;
+  ann(T('フォルダを読み込んでいます。お待ちください'));
+  const d = await RV.server.importFolder(fs);
+  $('customFolder').value = '';
+  $('customInfo').textContent = RV.server.folderInfo();
+  if (d.changed) await reloadGameList();
+  ann(d.message);
+}
+async function clearCustomFolders() {
+  if (!confirm(T('読み込んだカスタム効果音と保存パターンを、このブラウザから消します。よろしいですか?'))) return;
+  const d = await RV.server.clearFolders();
+  $('customInfo').textContent = RV.server.folderInfo();
+  await reloadGameList();
+  ann(d.message);
+}
+async function reloadGameList() {
+  const d = await apiJson('/api/games');
+  games = d.games;
+  games.forEach(g => { g.baseName = g.name; });
+  await reloadObjects();
 }
 
 async function openRemix() {
@@ -1017,6 +1066,6 @@ async function newRemix() {
 
 initI18n().then(loadGames).then(() => { ann(T('準備完了。{0}ゲーム。編集エリアにフォーカスして操作してください。', games.length)); });
 </script>
-<script src="/web/visual.js"></script>
+<script src="web/visual.js"></script>
 </body>
 </html>
