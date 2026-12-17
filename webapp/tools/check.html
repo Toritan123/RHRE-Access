@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>RHRE Access 音の確認</title>
+</head>
+<body>
+<h1>RHRE Access 音の確認</h1>
+<p>このブラウザで効果音がどう読み込まれ、どう鳴るかを調べます。下のボタンを押してください。
+30秒ほどかかります。途中で短い音が何回か鳴ります。終わったら「完了しました」と読み上げます。</p>
+<button id="go" type="button">確認を始める</button>
+<p id="status" role="status" aria-live="polite"></p>
+<pre id="out"></pre>
+<script>
+// boot.js のデコーダーをそのまま使うため、起動まわりだけ置き換える
+window.RV = { server: { start: () => Promise.resolve(), iconUrl: () => '' }, T: s => s };
+</script>
+<script src="../js/engine.js"></script>
+<script src="../js/vendor/ogg-vorbis-decoder.min.js"></script>
+<script src="../js/boot.js"></script>
+<script>
+'use strict';
+const SR = 44100;
+const say = t => { document.getElementById('status').textContent = t; };
+const log = (...a) => { document.getElementById('out').textContent += a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n'; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ref(Python の結果)の音の出だしが、a のどこにあるか(ずれのサンプル数。見つからなければ null)
+function lagOf(a, ref) {
+  if (ref.firstSound < 0) return { lag: 0, err: 0 };
+  // 出だしそのものが削られていても見つけられるよう、少し先の、音のあるところで比べる
+  let s = ref.firstSound;
+  for (const c of [ref.firstSound + 2400, ref.firstSound + 1600, ref.firstSound + 800]) {
+    if (c + 400 > ref.head.length) continue;
+    let e = 0; for (let k = 0; k < 400; k++) e += ref.head[c + k] * ref.head[c + k];
+    if (e > 400 * 1e-6) { s = c; break; }
+  }
+  const W = ref.head.slice(s, Math.min(ref.head.length, s + 400));
+  let best = null, bestErr = Infinity;
+  for (let lag = -2500; lag <= 2500; lag++) {
+    const o = s + lag;
+    if (o < 0 || o + W.length > a.length) continue;
+    let e = 0;
+    for (let k = 0; k < W.length; k += 2) { const d = a[o + k] - W[k]; e += d * d; if (e > bestErr) break; }
+    if (e < bestErr) { bestErr = e; best = lag; }
+  }
+  return { lag: best, err: +(bestErr).toExponential(2) };
+}
+
+async function decodeTests(refs, result) {
+  const rows = [];
+  let i = 0;
+  for (const ref of refs) {
+    i++;
+    say('効果音の読み込みを調べています。' + refs.length + '個中' + i + '個');
+    const ab = await (await RV.realFetch('/__localdb/master/' + ref.path)).arrayBuffer();
+    const row = { path: ref.path, rate: ref.rate, wantLen: ref.len44, wasm: !!window['ogg-vorbis-decoder'] };
+    // 1) アプリと同じ方法
+    try {
+      const d = await RV.decodeAudio(ab.slice(0), ref.path);
+      if (!d) row.app = 'デコードできない';
+      else {
+        let maxd = 0;
+        for (let k = 0; k < Math.min(3000, d.length); k++) maxd = Math.max(maxd, Math.abs(d.L[k] - ref.head[k]));
+        row.app = { len: d.length, maxdiff: +maxd.toFixed(5), ...lagOf(d.L, ref) };
+      }
+    } catch (e) { row.app = 'エラー ' + e; }
+    // 2) ブラウザにそのまま任せた場合(44100Hz)
+    try {
+      const c = new OfflineAudioContext(1, 1, SR);
+      const d = await new Promise((res, rej) => { const p = c.decodeAudioData(ab.slice(0), res, rej); if (p && p.then) p.then(res, rej); });
+      row.plain = { len: d.length, rate: d.sampleRate, ...lagOf(d.getChannelData(0), ref) };
+    } catch (e) { row.plain = 'エラー ' + e; }
+    rows.push(row);
+  }
+  result.decode = rows;
+  const bad = rows.filter(r => typeof r.app !== 'object' || r.app.lag !== 0 || r.app.len !== r.wantLen || r.app.maxdiff > 0.01);
+  result.decodeSummary = { total: rows.length, bad: bad.length };
+  log('読み込み: ' + rows.length + '個中、Python版と違うもの ' + bad.length + '個');
+  for (const r of bad.slice(0, 10)) log(r);
+}
+
+async function contextTests(result) {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const c = new Ctx({ sampleRate: SR, latencyHint: 'interactive' });
+  const info = { state0: c.state };
+  const t0 = performance.now();
+  await c.resume();
+  info.resumeMs = Math.round(performance.now() - t0);
+  // currentTime が動き出すまで
+  const ct0 = c.currentTime, w0 = performance.now();
+  while (c.currentTime === ct0 && performance.now() - w0 < 3000) await sleep(5);
+  info.clockStartMs = Math.round(performance.now() - w0);
+  info.sampleRate = c.sampleRate; info.baseLatency = c.baseLatency; info.outputLatency = c.outputLatency;
+
+  // テスト音: 0.15秒の 880Hz(出だしからいきなり鳴る)
+  const beep = c.createBuffer(2, Math.round(SR * 0.15), SR);
+  for (let ch = 0; ch < 2; ch++) { const d = beep.getChannelData(ch); for (let k = 0; k < d.length; k++) d[k] = 0.3 * Math.sin(2 * Math.PI * 880 * k / SR); }
+
+  // 音を鳴らして、ブラウザの中で録音し、出だしが欠けていないか見る
+  async function playAndRecord(label) {
+    const rec = []; let recT0 = null;
+    const sp = c.createScriptProcessor(1024, 2, 2);
+    sp.onaudioprocess = e => { if (recT0 === null) recT0 = e.playbackTime; rec.push(Float32Array.from(e.inputBuffer.getChannelData(0))); };
+    const z = c.createGain(); z.gain.value = 0; sp.connect(z); z.connect(c.destination);
+    const g = c.createGain(); g.connect(c.destination); g.connect(sp);
+    const before = { state: c.state, time: c.currentTime };
+    if (c.state !== 'running') await c.resume();
+    const when = c.currentTime + 0.06;
+    const n = c.createBufferSource(); n.buffer = beep; n.connect(g); n.start(when);
+    await sleep(700);
+    g.disconnect(); sp.disconnect(); z.disconnect();
+    const all = new Float32Array(rec.length * 1024); rec.forEach((b, k) => all.set(b, k * 1024));
+    let first = -1; for (let k = 0; k < all.length; k++) if (Math.abs(all[k]) > 1e-3) { first = k; break; }
+    let last = -1; for (let k = all.length - 1; k >= 0; k--) if (Math.abs(all[k]) > 1e-3) { last = k; break; }
+    // 出だしの形: 最初の音のサンプルが sin の何サンプル目にあたるか(0なら欠けなし)
+    let phase = null;
+    if (first >= 0) {
+      let bestE = Infinity;
+      for (let p = 0; p < 2000; p++) { let e = 0; for (let k = 0; k < 64; k++) { const d = all[first + k] - 0.3 * Math.sin(2 * Math.PI * 880 * (p + k) / SR); e += d * d; } if (e < bestE) { bestE = e; phase = p; } }
+    }
+    const r = { label, before, heardSamples: first >= 0 ? last - first + 1 : 0, wantSamples: beep.length, startSkipped: phase,
+                lateMs: recT0 !== null && first >= 0 ? Math.round(((recT0 + first / SR) - when) * 1000) : null };
+    log(r);
+    return r;
+  }
+
+  // 何も鳴らしていないあいだに、時計(currentTime)が止まるか
+  async function idleClock(ms) {
+    const s = [];
+    const a = c.currentTime, w = performance.now();
+    while (performance.now() - w < ms) { await sleep(250); s.push(+(c.currentTime - a).toFixed(3)); }
+    return { realSec: ms / 1000, ctxSec: s[s.length - 1], state: c.state };
+  }
+
+  info.play1 = await playAndRecord('すぐ鳴らす');
+  say('しばらく何も鳴らさずに待っています');
+  info.idle5 = await idleClock(5000);
+  log('5秒待つ:', info.idle5);
+  info.play2 = await playAndRecord('5秒待ってから鳴らす');
+  say('もう少し待っています');
+  info.idle15 = await idleClock(15000);
+  log('15秒待つ:', info.idle15);
+  info.play3 = await playAndRecord('15秒待ってから鳴らす');
+  result.context = info;
+  log({ state0: info.state0, resumeMs: info.resumeMs, clockStartMs: info.clockStartMs, sampleRate: info.sampleRate, baseLatency: info.baseLatency, outputLatency: info.outputLatency });
+  await c.close();
+}
+
+document.getElementById('go').addEventListener('click', async () => {
+  const btn = document.getElementById('go');
+  btn.disabled = true;
+  document.getElementById('out').textContent = '';
+  const result = { userAgent: navigator.userAgent, at: new Date().toISOString() };
+  try {
+    say('準備しています');
+    await contextTests(result);
+    const refs = await (await RV.realFetch('/__scratch/safari_ref.json')).json();
+    await decodeTests(refs, result);
+  } catch (e) {
+    result.error = String(e && e.stack || e);
+    log('エラー', result.error);
+  }
+  try {
+    await RV.realFetch('/__scratch/safari_result.json', { method: 'POST', body: JSON.stringify(result, null, 1) });
+    say('完了しました。結果を送りました。このページは閉じてかまいません');
+  } catch (e) {
+    say('完了しましたが、結果を送れませんでした');
+  }
+  btn.disabled = false;
+});
+</script>
+</body>
+</html>

@@ -46,10 +46,10 @@ python3 webapp/tools/devserver.py 8790
 
 | リミックス | 長さ | 一致したサンプル | 最大の差 |
 |---|---|---|---|
-| リミックス9(効果音のみ、約94秒) | 一致 | 99.98% | 1(16ビットの最小単位) |
-| 夢と希望(効果音のみ、約181秒) | 一致 | 99.97% | 1 |
-| remix-13(効果音のみ、約19分、1318個) | 一致 | 99.98% | 1 |
-| リミックス9(MP3 の音楽あり) | 一致 | 99.76% | 下を参照 |
+| リミックス9(効果音のみ、約94秒) | 一致 | 100% | 0(完全に同じ) |
+| 夢と希望(効果音のみ、約181秒) | 一致 | 100% | 0 |
+| remix-13(効果音のみ、約19分、1318個) | 一致 | 100% | 0 |
+| リミックス9(MP3 の音楽あり) | 一致 | 99.77% | 下を参照 |
 
 差が出るところと理由:
 
@@ -59,8 +59,11 @@ python3 webapp/tools/devserver.py 8790
 - **音程を保った伸縮**: ブラウザ版は engine の WSOLA を使います。Python 版は ffmpeg の `atempo` です。
   方式が違うので、テンポが違う音(全体の約1%)の波形は一致しません(長さと位置は一致します)。
   `atempo` に寄せるなら ffmpeg.wasm(約 30 MB)が要るので、いまは WSOLA のままにしています。
-- **短い Ogg Vorbis**: Chrome は1ページに収まる短い音の最後を 128 サンプルほど多く切ります。
-  そこで最後のページの granule を大きくしてデコードし、libsndfile と同じ長さに自分で切っています(`js/boot.js`)。
+- **Ogg Vorbis の読み込み**: ブラウザの読み込みはブラウザごとに結果が違います。
+  Safari は音の頭を 128 サンプル以上削り、Chrome は短い音の最後を削ります。
+  そこで効果音(Ogg Vorbis)は、Python 版と同じ libvorbis を WASM にしたもの(`js/vendor/`)で読んでいます。
+  使えないときだけブラウザの読み込みに戻ります。確認用のページは `tools/check.html` です
+  (`--scratch` 付きの devserver で開くと、結果を `safari_result.json` として受け取れます)。
 
 ## まだのもの・提案
 
@@ -70,6 +73,5 @@ python3 webapp/tools/devserver.py 8790
 - **動画**: いまは「Mac・Windows・Linux 版で書き出してください」と読み上げます。
   WebCodecs の `VideoEncoder`(H.264)、`AudioEncoder`(AAC)、mp4-muxer の組み合わせで作れます。
   OffscreenCanvas に `web/visual.js` の画面を描くことになります。Chrome と Edge では動きます。Safari は AAC の書き出しが未対応の版があります。
-- **Safari**: 効果音の多くは Ogg Vorbis です。Safari は版によって Ogg を開けません。
-  開けないときは「Chrome か Firefox、Edge で開いてください」と読み上げます。
-  対応するなら、WASM の Vorbis デコーダー(stb_vorbis など)を入れます。
+- **Safari**: 効果音は自前のデコーダーで読むので、Safari でも Python 版と同じ音になるはずです(Safari での確認は `tools/check.html` で)。
+  MP3 などの音楽ファイルは、まだブラウザの読み込みを使います。

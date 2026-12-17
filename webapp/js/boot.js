@@ -109,6 +109,42 @@ async function decodeAt(bytes, rate) {
   });
 }
 
+// ---------------------------------------------------------------- Ogg Vorbis は自前でデコードする
+// ブラウザの Ogg Vorbis の読み込みは、ブラウザごとに結果が違う(Safari は音の頭を128サンプル以上削る)。
+// Python版(soundfile = libsndfile + libvorbis)と同じ libvorbis を WASM にしたもの(js/vendor)で読む。
+// 重いので Web Worker で、いくつか並べて読む。使えなければブラウザの読み込みに戻る
+const vorbisPool = [];
+let vorbisNext = 0;
+function vorbisWorker() {
+  const lib = window['ogg-vorbis-decoder'];
+  if (!lib || !lib.OggVorbisDecoderWebWorker) return null;
+  if (!vorbisPool.length) {
+    const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+    for (let i = 0; i < n; i++) {
+      try {
+        const dec = new lib.OggVorbisDecoderWebWorker();
+        vorbisPool.push({ dec: dec, chain: dec.ready });
+      } catch (e) { break; }
+    }
+    if (!vorbisPool.length) return null;
+  }
+  return vorbisPool[vorbisNext++ % vorbisPool.length];
+}
+function decodeVorbis(u8) {
+  const w = vorbisWorker();
+  if (!w) return Promise.reject(new Error('no vorbis decoder'));
+  // 1つの Worker には1つずつ頼む(decodeFile の途中に次を入れない)
+  const job = w.chain.then(() => w.dec.decodeFile(u8.slice()));
+  w.chain = job.catch(() => {});
+  return job.then(d => {
+    if (!d || !d.samplesDecoded || !d.channelData || !d.channelData.length) throw new Error('vorbis: no samples');
+    const L = d.channelData[0];
+    const R = d.channelData.length > 1 ? d.channelData[1] : L;
+    return { sampleRate: d.sampleRate, length: d.samplesDecoded, numberOfChannels: d.channelData.length,
+             getChannelData: i => (i === 0 ? L : R) };
+  });
+}
+
 // ArrayBuffer -> {L, R, length}(44100Hz)。デコードできなければ null
 RV.decodeAudio = async function (ab, name) {
   const u8 = new Uint8Array(ab);
@@ -117,10 +153,15 @@ RV.decodeAudio = async function (ab, name) {
   const page = vorbisLastPage(u8);
   const want = page && page.granule > 0 && page.granule < 0x7fffffff ? page.granule : 0;
   let decoded = null;
+  if (page) {
+    try { decoded = await decodeVorbis(u8); } catch (e) { decoded = null; }
+  }
   const tries = [];
-  for (const r of (rate && rate !== SR) ? [rate, SR] : [SR]) {
-    if (want) tries.push([raiseGranule(u8, page, 8192), r]);
-    tries.push([u8, r]);
+  if (!decoded) {
+    for (const r of (rate && rate !== SR) ? [rate, SR] : [SR]) {
+      if (want) tries.push([raiseGranule(u8, page, 8192), r]);
+      tries.push([u8, r]);
+    }
   }
   for (const [bytes, r] of tries) {
     try { decoded = await decodeAt(bytes, r); break; } catch (e) { decoded = null; }
